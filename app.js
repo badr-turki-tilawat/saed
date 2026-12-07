@@ -19,9 +19,41 @@ const SUPA_URL='https://pcsywxaswpajhweshiyk.supabase.co';
 const SUPA_KEY='sb_publishable_o-fREHJ5FYlnSKoPDriWVw__En17bBa';
 const LS_SES = LS_KEY+'_session';
 let S=null, ONLINE=true;
+/* Auth storage: per-tab session; managers who tick "stay signed in" are also kept in localStorage (never on worker routes) */
+const PK='saed_persist:';
+const remember=()=>sessionStorage.getItem('saed_remember')==='1';
+const authStorage={
+  getItem:k=>{ const v=sessionStorage.getItem(k); if(v!==null) return v;
+    if((location.hash||'').startsWith('#/worker')) return null; return localStorage.getItem(PK+k); },
+  setItem:(k,v)=>{ sessionStorage.setItem(k,v); if(remember()) localStorage.setItem(PK+k,v); },
+  removeItem:k=>{ sessionStorage.removeItem(k); if(remember()) localStorage.removeItem(PK+k); }
+};
 const sb = supabase.createClient(SUPA_URL, SUPA_KEY, {
-  auth:{ storage:window.sessionStorage, persistSession:true, autoRefreshToken:true, storageKey:'saed-auth' }
+  auth:{ storage:authStorage, persistSession:true, autoRefreshToken:true, storageKey:'saed-auth' }
 });
+/* ---------- biometric app-lock (WebAuthn platform authenticator; free, on-device) ---------- */
+const BIO_KEY='saed_bio_cred';
+const b64=buf=>btoa(String.fromCharCode(...new Uint8Array(buf)));
+const unb64=t=>Uint8Array.from(atob(t),c=>c.charCodeAt(0));
+const bioSupported=()=>!!(window.PublicKeyCredential&&navigator.credentials&&window.isSecureContext);
+const bioOn=()=>!!localStorage.getItem(BIO_KEY);
+async function bioRegister(){
+  const cred=await navigator.credentials.create({publicKey:{
+    challenge:crypto.getRandomValues(new Uint8Array(32)), rp:{name:'ساعد'},
+    user:{id:crypto.getRandomValues(new Uint8Array(16)), name:'saed-manager', displayName:'مدير ساعد'},
+    pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],
+    authenticatorSelection:{authenticatorAttachment:'platform',userVerification:'required',residentKey:'preferred'},
+    timeout:60000}});
+  if(!cred) throw new Error('no cred');
+  localStorage.setItem(BIO_KEY,b64(cred.rawId));
+}
+async function bioVerify(){
+  const id=unb64(localStorage.getItem(BIO_KEY));
+  const r=await navigator.credentials.get({publicKey:{
+    challenge:crypto.getRandomValues(new Uint8Array(32)),
+    allowCredentials:[{type:'public-key',id}], userVerification:'required', timeout:60000}});
+  if(!r) throw new Error('no assertion');
+}
 
 async function q(p){ const r=await p; if(r&&r.error) throw r.error; return (r&&r.data!==undefined)?r.data:r; }
 const upsertRow=(table,row)=>q(sb.from(table).upsert(row));
@@ -226,10 +258,16 @@ function statusPill(st){
 }
 function statusUr(st){ return st==='done'?UR.done : st==='accepted'?UR.accepted : UR.fresh; }
 
+function vLock(){
+  return '<div class="wrap"><div class="brandbox" style="margin-top:60px"><img src="icon.svg" alt="ساعد"><h1>ساعد</h1><p>التطبيق مقفل — افتحه بالبصمة أو بالوجه</p></div>'+
+  '<button class="btn big" onclick="A.unlock()">🔓 فتح بالبصمة / الوجه</button><div style="height:10px"></div>'+
+  '<button class="btn sec" onclick="A.lockLogout()">الدخول بالبريد وكلمة المرور</button></div>';
+}
 function render(){
   killMaps();
   const h=location.hash||'#/';
   const app=$('#app');
+  if(S.locked){ app.innerHTML=vLock(); return; }
   if(h==='#/' ){ app.innerHTML=vHome(); return; }
   if(h==='#/admin/login'){ app.innerHTML=vAdminLogin(); return; }
   if(h.startsWith('#/admin')){
@@ -271,6 +309,7 @@ function vAdminLogin(){
   '<div class="card">'+
   '<label>البريد الإلكتروني</label><input type="email" id="a_email" autocomplete="username" style="direction:ltr;text-align:left" placeholder="name@example.com">'+
   '<label>كلمة المرور</label><input type="password" id="a_pass" autocomplete="current-password" style="direction:ltr;text-align:left" onkeydown="if(event.key===\'Enter\')A.tryAdminLogin()">'+
+  '<label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="a_remember" checked style="width:auto"> ابقَ مسجلاً على هذا الجهاز</label>'+
   '<div style="height:10px"></div><button class="btn big" id="a_loginbtn" onclick="A.tryAdminLogin()">دخول</button>'+
   '</div><a class="btn sec" href="#/">رجوع</a></div>';
 }
@@ -496,6 +535,12 @@ function vSettings(){
     '<div><label>الراتب الشهري (ر.س)</label><input type="number" id="nw_salary" min="0"></div></div>'+
     '<div class="btnrow"><button class="btn" onclick="A.addWorker()">إضافة العامل</button></div>'+
     '<p class="muted">يُنشأ للعامل رمز دخول من 6 أرقام يدخل به من تطبيقه.</p></div>';
+  html+='<div class="card"><h3>الدخول السريع</h3>'+
+    '<p class="muted">'+(remember()?'تسجيل الدخول محفوظ على هذا الجهاز.':'تسجيل الدخول غير محفوظ — سجّل خروجاً ثم دخولاً مع تفعيل «ابقَ مسجلاً».')+'</p>'+
+    (bioSupported()?
+      (bioOn()?'<p class="muted">القفل بالبصمة / الوجه: <b>مفعّل</b></p><div class="btnrow"><button class="btn sm red" onclick="A.disableBio()">إيقاف القفل</button></div>'
+              :'<div class="btnrow"><button class="btn" onclick="A.enableBio()">تفعيل القفل بالبصمة / الوجه</button></div><p class="muted">يُطلب فتح التطبيق ببصمة جهازك أو وجهك عند كل تشغيل.</p>')
+      :'<p class="muted">جهازك أو متصفحك لا يدعم القفل بالبصمة.</p>')+'</div>';
   html+='<div class="card"><h3>ساعات العمل والتتبع</h3>'+
     '<p class="muted">لا تُسجل مواقع العامل إلا داخل هذه الفترة، وتُحذف النقاط الأقدم من 24 ساعة تلقائياً.</p>'+
     '<div class="grid2" style="grid-template-columns:1fr 1fr"><div><label>من</label><input type="time" id="h_start" value="'+esc(start)+'"></div>'+
@@ -572,6 +617,7 @@ const A={
     stopTracking();
     S.session={role:null,adminId:null,workerId:null}; saveSession();
     try{ await sb.auth.signOut(); }catch(e){}
+    if(remember()){ localStorage.removeItem('saed_persist_admin'); Object.keys(localStorage).filter(k=>k.startsWith(PK)).forEach(k=>localStorage.removeItem(k)); sessionStorage.removeItem('saed_remember'); }
     try{ await refresh(); }catch(e){}
     location.hash='#/';
   },
@@ -584,12 +630,15 @@ const A={
     const email=$('#a_email').value.trim(), pass=$('#a_pass').value;
     if(!email||!pass) return toast('أدخل البريد وكلمة المرور');
     const btn=$('#a_loginbtn'); if(btn){ btn.disabled=true; btn.textContent='جارٍ الدخول…'; }
+    const keep=$('#a_remember')&&$('#a_remember').checked;
+    if(keep) sessionStorage.setItem('saed_remember','1'); else sessionStorage.removeItem('saed_remember');
     try{
       const d=await q(sb.auth.signInWithPassword({email, password:pass}));
       const rows=await q(sb.from('admins').select('*').eq('auth_id', d.user.id));
       if(!rows||!rows.length){ await sb.auth.signOut(); toast('هذا الحساب ليس حساب مدير'); }
       else{
         S.session={role:'admin',adminId:rows[0].id,workerId:null}; saveSession();
+        if(keep) localStorage.setItem('saed_persist_admin',rows[0].id); else localStorage.removeItem('saed_persist_admin');
         await refresh(); location.hash='#/admin'; return;
       }
     }catch(e){ toast('بيانات الدخول غير صحيحة'); }
@@ -604,6 +653,17 @@ const A={
       await refresh(); location.hash='#/worker';
     }catch(e){ toast(UR.wrongCode+' — الرمز غير صحيح'); }
   },
+  async unlock(){
+    try{ await bioVerify(); S.locked=false; await refresh(); render(); }
+    catch(e){ toast('تعذر التحقق — حاول مرة أخرى'); }
+  },
+  lockLogout(){ S.locked=false; A.logout(); },
+  async enableBio(){
+    if(!remember()) return toast('فعّل «ابقَ مسجلاً» عند الدخول أولاً');
+    try{ await bioRegister(); toast('فُعّل القفل بالبصمة ✓'); render(); }
+    catch(e){ toast('تعذر التفعيل — تأكد أن الجهاز فيه بصمة أو Face ID'); }
+  },
+  disableBio(){ localStorage.removeItem(BIO_KEY); toast('أُوقف القفل'); render(); },
   toggleWLang(){ S.workerLang=S.workerLang==='ur'?'ar':'ur'; save(); render(); },
   viewPhoto(src){ viewPhoto(src); },
   useMyLoc(){
@@ -743,18 +803,29 @@ window.addEventListener('hashchange',render);
 
 async function boot(){
   let ses=null; try{ ses=JSON.parse(sessionStorage.getItem(LS_SES)||'null'); }catch(e){}
+  let restored=false;
+  if(!(ses&&ses.role) && !(location.hash||'').startsWith('#/worker')){
+    const aid=localStorage.getItem('saed_persist_admin');
+    if(aid){
+      Object.keys(localStorage).filter(k=>k.startsWith(PK)).forEach(k=>sessionStorage.setItem(k.slice(PK.length),localStorage.getItem(k)));
+      sessionStorage.setItem('saed_remember','1');
+      ses={role:'admin',adminId:aid,workerId:null}; restored=true;
+    }
+  }
   if(ses&&ses.role){
     try{ const d=await sb.auth.getSession(); if(!d||!d.data||!d.data.session) ses=null; }catch(e){ ses=null; }
   }
   S={tcache:{},session:ses||{role:null,adminId:null,workerId:null},workerLang:'ur',settings:DEF_HOURS,workersPub:[]};
   try{ const old=JSON.parse(localStorage.getItem(LS_KEY)); if(old){ if(old.tcache) S.tcache=old.tcache; if(old.workerLang) S.workerLang=old.workerLang; } }catch(e){}
+  S.session=S.session||{};
   try{ S=await loadAll(); ONLINE=true; }catch(e){ ONLINE=false; }
+  if(restored && S.session.role==='admin'){ saveSession(); if(bioOn()&&bioSupported()) S.locked=true; }
   saveLocal(); render();
   if(!ONLINE) toast('تعذر الاتصال بالخادم — أعد المحاولة');
 }
 let _pollBusy=false;
 setInterval(async()=>{
-  if(!S||_pollBusy||document.hidden) return;
+  if(!S||_pollBusy||document.hidden||S.locked) return;
   const h=location.hash||'';
   if(h.includes('tasks/new')) return;
   if(S.session.role==='worker' && trackingOn() && !inWorkHours()){ stopTracking(); render(); }
