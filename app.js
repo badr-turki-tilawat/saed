@@ -649,6 +649,8 @@ setInterval(async()=>{
   _pollBusy=true;
   try{
     const fresh=await loadAll();
+    const wid=S.session&&S.session.workerId;
+    if(wid&&trackingOn()){ const lt=S.tracks[wid]||[]; if(lt.length>((fresh.tracks[wid]||[]).length)) fresh.tracks[wid]=lt; }
     const a=JSON.stringify({admins:fresh.admins,workers:fresh.workers,tasks:fresh.tasks,accounting:fresh.accounting,tracks:fresh.tracks});
     const b=JSON.stringify({admins:S.admins,workers:S.workers,tasks:S.tasks,accounting:S.accounting,tracks:S.tracks});
     if(a!==b){ fresh.session=S.session; fresh.workerLang=S.workerLang; fresh.tcache=S.tcache; S=fresh; saveLocal(); render(); }
