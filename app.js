@@ -840,7 +840,7 @@ setInterval(async()=>{
     if(wid&&trackingOn()){ const lt=pruneTracks(wid); if(lt.length>((fresh.tracks[wid]||[]).length)) fresh.tracks[wid]=lt; }
     const a=JSON.stringify({admins:fresh.admins,workers:fresh.workers,tasks:fresh.tasks,accounting:fresh.accounting,tracks:fresh.tracks,settings:fresh.settings,workersPub:fresh.workersPub});
     const b=JSON.stringify({admins:S.admins,workers:S.workers,tasks:S.tasks,accounting:S.accounting,tracks:S.tracks,settings:S.settings,workersPub:S.workersPub});
-    if(a!==b){ fresh.session=S.session; fresh.workerLang=S.workerLang; fresh.tcache=S.tcache; fresh._moneyWorker=S._moneyWorker; S=fresh; saveLocal();
+    if(a!==b){ fresh.session=S.session; fresh.workerLang=S.workerLang; fresh.tcache=S.tcache; fresh._moneyWorker=S._moneyWorker; fresh._newAdmin=S._newAdmin; fresh._newWorker=S._newWorker; S=fresh; saveLocal();
       const dirty=[...document.querySelectorAll('input,textarea')].some(el=>el.type!=='file'&&el.type!=='checkbox'&&el.value&&el.offsetParent);
       if(!dirty) render(); }
     ONLINE=true;
