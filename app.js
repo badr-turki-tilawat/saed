@@ -219,6 +219,7 @@ function pruneTracks(wid){
 function setTracking(on){
   if(on && 'geolocation' in navigator){
     if(!inWorkHours()){ stopTracking(); toast(TL('مشاركة الموقع تعمل فقط خلال ساعات العمل (','لوکیشن صرف کام کے اوقات میں چلتی ہے (')+trackWindow().start+'–'+trackWindow().end+')'); return; }
+    wlAcquire();
     if(watchId!=null) return;
     watchId=navigator.geolocation.watchPosition(pos=>{
       if(!inWorkHours()){ stopTracking(); toast(TL('توقفت المشاركة — خارج ساعات العمل','شیئرنگ بند — کام کے اوقات ختم')); render(); return; }
@@ -227,11 +228,14 @@ function setTracking(on){
       const p={t:Date.now(),lat:+pos.coords.latitude.toFixed(6),lng:+pos.coords.longitude.toFixed(6)};
       const last=arr[arr.length-1];
       if(!last || dist(last,p)>25 || p.t-last.t>45e3){ arr.push(p); if(arr.length>800) arr.splice(0,arr.length-800); saveLocal(); trackSync(wid); }
-      localStorage.setItem(LS_KEY+'_trackon','1');
+      localStorage.setItem(LS_KEY+'_trackon','1'); if(_gapMin){ _gapMin=0; render(); }
     }, err=>{ toast(TL('تعذر تحديد الموقع: ','لوکیشن معلوم نہیں ہو سکی: ')+err.message); stopTracking(); }, {enableHighAccuracy:false,maximumAge:30e3,timeout:25e3});
   } else { stopTracking(); }
 }
-function stopTracking(){ if(watchId!=null){ navigator.geolocation.clearWatch(watchId); watchId=null; } localStorage.setItem(LS_KEY+'_trackon','0'); }
+let _wl=null, _hiddenAt=0, _gapMin=0;
+function wlAcquire(){ try{ if(!('wakeLock' in navigator)||document.hidden||_wl) return; navigator.wakeLock.request('screen').then(l=>{ _wl=l; l.addEventListener('release',()=>{ if(_wl===l) _wl=null; }); }).catch(()=>{}); }catch(e){} }
+function wlRelease(){ try{ if(_wl){ const l=_wl; _wl=null; l.release(); } }catch(e){} }
+function stopTracking(){ if(watchId!=null){ navigator.geolocation.clearWatch(watchId); watchId=null; } localStorage.setItem(LS_KEY+'_trackon','0'); wlRelease(); _gapMin=0; }
 function trackingOn(){ return localStorage.getItem(LS_KEY+'_trackon')==='1' && watchId!=null; }
 const _trackTimer={};
 function trackSync(wid){
@@ -343,6 +347,7 @@ function vDash(){
   const spent=S.accounting.filter(m=>m.date && m.date.startsWith(month)).reduce((s,m)=>s+Number(m.amount),0);
   let html=topbar('ساعد — لوحة الإدارة', me.name||'');
   html+='<div class="wrap">';
+  html+=wWarn(ar);
   html+=installCard();
   if(!pushOn()&&(installed()||!isIOS)) html+=pushCard('ar');
   html+='<div class="grid2">'+
@@ -360,7 +365,7 @@ function vDash(){
 }
 function lastSeenText(){
   let best=0; Object.values(S.tracks).forEach(a=>{ if(a.length) best=Math.max(best,a[a.length-1].t); });
-  return best? ago(best) : 'لا يوجد تتبع بعد';
+  return best? ago(best)+(inWorkHours()&&Date.now()-best>15*60e3?' ⚠️':'') : 'لا يوجد تتبع بعد';
 }
 function taskRow(t){
   const w=worker(t.workerId);
@@ -464,7 +469,7 @@ function vTrack(){
   S.workers.forEach(w=>{
     const a=S.tracks[w.id]||[];
     html+='<div class="card"><h3>'+esc(w.name)+'</h3>'+
-      (a.length? '<p class="muted">آخر ظهور: '+ago(a[a.length-1].t)+' — نقاط مسجلة: '+a.length+'</p>'+
+      (a.length? '<p class="muted"'+(inWorkHours()&&Date.now()-a[a.length-1].t>15*60e3?' style="color:#b42318;font-weight:700"':'')+'>آخر ظهور: '+ago(a[a.length-1].t)+(inWorkHours()&&Date.now()-a[a.length-1].t>15*60e3?' ⚠️ لم يُرسل موقعاً منذ مدة (التطبيق مغلق أو في الخلفية أو الشاشة مقفلة)':'')+' — نقاط مسجلة: '+a.length+'</p>'+
         '<div class="btnrow"><button class="btn sm sec" onclick="A.clearTrack(\''+w.id+'\')">مسح السجل</button></div>'
        : '<p class="muted">لا توجد نقاط مسجلة بعد</p>')+'</div>';
   });
@@ -602,6 +607,28 @@ function wTop(){
     '<button onclick="A.toggleWLang()">'+(S.workerLang==='ur'?'العربية':'اردو')+'</button>'+
     '<button onclick="A.logout()">✕</button></div>';
 }
+function wLastPt(){ const a=(S.tracks[S.session.workerId]||[]); return a.length?a[a.length-1].t:0; }
+function wWarn(ar){
+  if(!inWorkHours()) return '';
+  let msg='';
+  const mins=t=>Math.max(1,Math.round((Date.now()-t)/60e3));
+  if(!trackingOn()) msg=ar?'⚠️ مشاركة الموقع متوقفة الآن — المدير لا يرى موقعك. افتح تبويب «الموقع» وفعّلها.':'⚠️ لوکیشن شیئرنگ بند ہے — مینیجر آپ کی جگہ نہیں دیکھ سکتا۔ نیچے «لوکیشن» ٹیب کھول کر اسے آن کریں۔';
+  else if(_gapMin>=2) msg=ar?'⚠️ كان التطبيق في الخلفية نحو '+_gapMin+' دقيقة ولم يُرسل موقعك. أبقِ التطبيق مفتوحاً وشاشة الجوال شغّالة.':'⚠️ ایپ تقریباً '+_gapMin+' منٹ پس منظر میں رہی اور لوکیشن نہیں بھیجی گئی۔ ایپ کھلی رکھیں اور فون کی اسکرین آن رکھیں۔';
+  else { const lp=wLastPt(); if(lp&&Date.now()-lp>4*60e3) msg=ar?'⚠️ لا يتحدّث موقعك منذ '+mins(lp)+' دقائق — تأكد أن GPS الجوال شغّال.':'⚠️ '+mins(lp)+' منٹ سے آپ کی لوکیشن اپڈیٹ نہیں ہوئی — فون کا GPS چیک کریں۔'; }
+  return msg?'<div class="notice" dir="'+(ar?'rtl':'rtl')+'" style="background:#fdecea;border:1px solid #e8a39b;color:#8a1f11;font-weight:600;line-height:2">'+msg+'</div>':'';
+}
+document.addEventListener('visibilitychange',()=>{
+  if(!S||!S.session) return;
+  if(document.hidden){ _hiddenAt=Date.now(); return; }
+  if(S.session.role==='worker'){
+    if(trackingOn()) wlAcquire();
+    if(_hiddenAt&&trackingOn()&&inWorkHours()){ const g=Math.round((Date.now()-_hiddenAt)/60e3); if(g>=2){ _gapMin=g; } }
+    _hiddenAt=0;
+    if(!S.locked) render();
+  }
+});
+let _wwKey='';
+setInterval(()=>{ if(!S||!S.session||S.session.role!=='worker'||document.hidden||S.locked) return; const k=wWarn(S.workerLang==='ar'); if(k!==_wwKey){ _wwKey=k; if((location.hash||'').startsWith('#/worker')) render(); } },20000);
 function vWorkerTasks(){
   const w=S.session.workerId;
   const mine=S.tasks.filter(t=>t.workerId===w).sort((a,b)=>new Date(a.time)-new Date(b.time));
@@ -611,7 +638,6 @@ function vWorkerTasks(){
   html+='<div class="wrap">';
   html+=installCard();
   if(!pushOn()&&(installed()||!isIOS)) html+=pushCard(ar?'ar':'ur');
-  if(!trackingOn()) html+='<div class="notice" style="direction:rtl">'+(ar?'مشاركة الموقع متوقفة — فعّلها من تبويب الموقع':UR.locOff)+' — <a href="#/worker/location">📍</a></div>';
   html+= open.length? open.map(t=>wTaskCard(t,ar)).join('') : '<div class="card"><p class="muted" style="text-align:center;padding:16px">'+UR.noTasks+'</p></div>';
   if(done.length) html+='<div class="card"><h3>'+UR.tasksDone+' ('+done.length+')</h3>'+done.map(t=>wTaskCard(t,ar)).join('')+'</div>';
   html+='</div>'+bottomnav(WNAV.map(n=>({...n,label:ar?(n.key==='tasks'?'مهامي':'الموقع'):n.label})),'tasks');
@@ -640,12 +666,14 @@ function vWorkerLoc(){
   const {start,end}=trackWindow();
   let html=wTop();
   html+='<div class="wrap">';
+  html+=wWarn(ar);
   html+='<div class="togglebar"><div><b>'+(ar?'مشاركة الموقع':UR.locShare)+'</b><br>'+
     '<span class="muted">'+(trackingOn()?(ar?'تعمل — موقعك يظهر للإدارة':UR.locOn):(ar?'متوقفة':UR.locOff))+'</span></div>'+
     '<label class="switch"><input type="checkbox" '+(trackingOn()?'checked':'')+' onchange="A.toggleTrack(this.checked)"><span class="sl"></span></label></div>';
   const a=S.tracks[S.session.workerId]||[];
   html+='<div class="card"><h3>'+(ar?'نقاط مسجلة':'محفوظ شدہ نقاط')+': '+a.length+'</h3>'+
     (a.length?'<p class="muted">'+(ar?'آخر نقطة':'آخری نکتہ')+': '+a[a.length-1].lat+', '+a[a.length-1].lng+' — '+ago(a[a.length-1].t)+'</p>':'<p class="muted">—</p>')+'</div>';
+  html+='<p class="muted" style="margin:6px 4px" dir="rtl">'+(ar?'أثناء المشاركة تبقى شاشة الجوال شغّالة طالما التطبيق مفتوح أمامك.':'لوکیشن شیئرنگ کے دوران ایپ کھلی ہو تو فون کی اسکرین آن رہتی ہے۔ ایپ بند کرنے یا اسکرین لاک ہونے پر لوکیشن رک جاتی ہے۔')+'</p>';
   html+='<div class="notice">'+(ar?
     'خصوصيتك: تُشارك موقعك فقط خلال ساعات العمل ('+start+' – '+end+') وطالما التطبيق مفتوح. تُحذف النقاط الأقدم من 24 ساعة تلقائياً ولا يحتفظ بها التطبيق.':
     'آپ کی رازداری: لوکیشن صرف کام کے اوقات ('+start+' – '+end+') میں اور ایپ کھلی ہونے تک بھیجی جاتی ہے۔ 24 گھنٹے سے پرانے نقاط خودکار طور پر حذف ہو جاتے ہیں۔')+'</div>';
