@@ -254,7 +254,10 @@ function vAdminLogin(){
   '<p>اختر حسابك وأدخل الرقم السري</p></div>'+
   '<div class="pinlist">'+S.admins.map(a=>
     '<div class="pitem" onclick="A.pickAdmin(\''+a.id+'\')"><div class="av">'+esc(a.name[0])+'</div>'+
-    '<div class="pn">'+esc(a.name)+'</div><div class="pr">'+esc(a.role)+'</div></div>').join('')+
+    '<div class="pn">'+esc(a.name)+'</div><div class="pr">'+esc(a.role)+'</div></div>'+
+    '<div id="pinrow_'+a.id+'" style="display:none;margin:-4px 0 10px"><div style="display:flex;gap:8px">'+
+    '<input type="password" inputmode="numeric" id="pin_'+a.id+'" placeholder="الرقم السري" style="flex:1" onkeydown="if(event.key===\'Enter\')A.tryPin(\''+a.id+'\')">'+
+    '<button class="btn sm" onclick="A.tryPin(\''+a.id+'\')">دخول</button></div></div>').join('')+
   '</div><div class="notice">نسخة تجريبية: الأرقام السرية الحالية '+
   S.admins.map(a=>esc(a.name)+' <span class="kbd">'+esc(a.pin)+'</span>').join('، ')+'</div>'+
   '<a class="btn sec" href="#/">رجوع</a></div>';
@@ -524,9 +527,13 @@ function vWorkerLoc(){
 const A={
   logout(){ S.session={role:null,adminId:null,workerId:null}; stopTracking(); save(); location.hash='#/'; },
   pickAdmin(id){
+    const row=$('#pinrow_'+id); if(!row) return;
+    row.style.display = row.style.display==='none' ? 'block' : 'none';
+    const inp=$('#pin_'+id); if(row.style.display==='block'&&inp) inp.focus();
+  },
+  tryPin(id){
     const a=S.admins.find(x=>x.id===id); if(!a) return;
-    const pin=prompt('الرقم السري لـ '+a.name+':');
-    if(pin===null) return;
+    const inp=$('#pin_'+id); const pin=inp?inp.value.trim():'';
     if(pin===a.pin){ S.session={role:'admin',adminId:id,workerId:null}; save(); location.hash='#/admin'; }
     else toast('رقم سري غير صحيح');
   },
