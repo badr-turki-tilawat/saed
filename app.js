@@ -653,7 +653,9 @@ setInterval(async()=>{
     if(wid&&trackingOn()){ const lt=S.tracks[wid]||[]; if(lt.length>((fresh.tracks[wid]||[]).length)) fresh.tracks[wid]=lt; }
     const a=JSON.stringify({admins:fresh.admins,workers:fresh.workers,tasks:fresh.tasks,accounting:fresh.accounting,tracks:fresh.tracks});
     const b=JSON.stringify({admins:S.admins,workers:S.workers,tasks:S.tasks,accounting:S.accounting,tracks:S.tracks});
-    if(a!==b){ fresh.session=S.session; fresh.workerLang=S.workerLang; fresh.tcache=S.tcache; S=fresh; saveLocal(); render(); }
+    if(a!==b){ fresh.session=S.session; fresh.workerLang=S.workerLang; fresh.tcache=S.tcache; S=fresh; saveLocal();
+      const dirty=[...document.querySelectorAll('input,textarea')].some(el=>el.type!=='file'&&el.type!=='checkbox'&&el.value&&el.offsetParent);
+      if(!dirty) render(); }
     ONLINE=true;
   }catch(e){ ONLINE=false; }
   _pollBusy=false;
