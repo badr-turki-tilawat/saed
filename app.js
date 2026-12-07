@@ -247,7 +247,7 @@ function vHome(){
   '<div class="rolepick">'+
   '<div class="rolecard" onclick="location.hash=\'#/admin/login\'"><div class="ic">🧭</div><div class="nm">لوحة الإدارة</div><div class="ds">إرسال المهام، تتبع الموقع، المحاسبة</div></div>'+
   '<div class="rolecard" onclick="location.hash=\'#/worker/login\'"><div class="ic">🧑‍✈️</div><div class="nm">تطبيق العامل</div><div class="ds">استلام المهام وتنفيذها — ورکر کا ایپ</div></div>'+
-  '</div><p class="muted" style="text-align:center;margin-top:18px">نسخة أولى تجريبية — البيانات محفوظة على هذا الجهاز فقط</p></div>';
+  '</div><p class="muted" style="text-align:center;margin-top:18px">نسخة أولى تجريبية — البيانات متزامنة سحابياً بين الأجهزة</p></div>';
 }
 function vAdminLogin(){
   return '<div class="wrap"><div class="brandbox" style="margin-top:30px"><h1 style="font-size:1.4rem">دخول الإدارة</h1>'+
@@ -460,7 +460,7 @@ function vSettings(){
     '<div class="grid2" style="grid-template-columns:1fr 1fr"><div><label>المهنة</label><input id="nw_job" placeholder="سائق / عاملة منزلية"></div>'+
     '<div><label>الراتب الشهري (ر.س)</label><input type="number" id="nw_salary" min="0"></div></div>'+
     '<div class="btnrow"><button class="btn" onclick="A.addWorker()">إضافة العامل</button></div></div>';
-  html+='<div class="card"><h3>البيانات</h3><p class="muted">كل البيانات محفوظة على هذا الجهاز (نسخة تجريبية أولى).</p>'+
+  html+='<div class="card"><h3>البيانات</h3><p class="muted">كل البيانات محفوظة ومتزامنة سحابياً بين أجهزة المديرين والعمال (نسخة تجريبية أولى).</p>'+
     '<div class="btnrow"><button class="btn red" onclick="A.resetAll()">إعادة تعيين كل البيانات</button></div></div>';
   html+='</div>'+bottomnav(ADMIN_NAV,'set');
   return html;
