@@ -347,7 +347,6 @@ function vDash(){
   const spent=S.accounting.filter(m=>m.date && m.date.startsWith(month)).reduce((s,m)=>s+Number(m.amount),0);
   let html=topbar('ساعد — لوحة الإدارة', me.name||'');
   html+='<div class="wrap">';
-  html+=wWarn(ar);
   html+=installCard();
   if(!pushOn()&&(installed()||!isIOS)) html+=pushCard('ar');
   html+='<div class="grid2">'+
@@ -636,6 +635,7 @@ function vWorkerTasks(){
   const ar=S.workerLang==='ar';
   let html=wTop();
   html+='<div class="wrap">';
+  html+=wWarn(ar);
   html+=installCard();
   if(!pushOn()&&(installed()||!isIOS)) html+=pushCard(ar?'ar':'ur');
   html+= open.length? open.map(t=>wTaskCard(t,ar)).join('') : '<div class="card"><p class="muted" style="text-align:center;padding:16px">'+UR.noTasks+'</p></div>';
