@@ -778,13 +778,16 @@ const A={
       time:$('#f_time').value?new Date($('#f_time').value).toISOString():new Date().toISOString(),
       place:pickPoint?{...pickPoint,label}:null,gmaps:pickedGmaps||null,photos:[],status:'new',proof:null,
       createdAt:new Date().toISOString(),doneAt:null};
+    let created=false;
+    try{ await upsertRow('tasks',toTaskRow(t)); created=true; }catch(e){}
     for(const ph of pendingPhotos){
       try{ t.photos.push(await uploadPhoto(t.id, uid()+'.jpg', ph.blob)); }
       catch(e){ t.photos.push(ph.preview); }
     }
     pendingPhotos=[]; pickPoint=null; pickMarker=null; pickedGmaps=null;
     S.tasks.push(t); save();
-    push(()=>upsertRow('tasks',toTaskRow(t)));
+    if(created){ if(t.photos.length) push(()=>updateRow('tasks',t.id,{photos:t.photos})); }
+    else push(()=>upsertRow('tasks',toTaskRow(t)));
     toast(tur?'أُرسلت المهمة مترجمة ✓':'أُرسلت بالعربية (تعذرت الترجمة الآن)');
     location.hash='#/admin/task/'+t.id;
   },
