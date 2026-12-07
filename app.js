@@ -336,7 +336,8 @@ function vDash(){
   const spent=S.accounting.filter(m=>m.date && m.date.startsWith(month)).reduce((s,m)=>s+Number(m.amount),0);
   let html=topbar('ساعد — لوحة الإدارة', me.name||'');
   html+='<div class="wrap">';
-  if(!pushOn()) html+=pushCard('ar');
+  html+=installCard();
+  if(!pushOn()&&(installed()||!isIOS)) html+=pushCard('ar');
   html+='<div class="grid2">'+
     '<div class="stat"><div class="num">'+open+'</div><div class="lbl">مهام مفتوحة</div></div>'+
     '<div class="stat"><div class="num">'+doneToday+'</div><div class="lbl">أُنجزت اليوم</div></div>'+
@@ -518,7 +519,8 @@ function vSettings(){
   const iown=!!me.is_owner;
   let html=topbar('الإعدادات','');
   html+='<div class="wrap">';
-  html+=pushCard('ar');
+  html+=installCard();
+  html+=(installed()||!isIOS)?pushCard('ar'):'';
   html+='<div class="card"><h3>حسابات الإدارة ('+S.admins.length+')</h3>'+
     (S._newAdmin?'<div class="notice">حساب <b>'+esc(S._newAdmin.name)+'</b> جاهز — بريد الدخول: <span class="kbd" style="direction:ltr">'+esc(S._newAdmin.email)+'</span> وكلمة المرور التي اخترتها. أعطِه إياها الآن، لا يظهر البريد مرة أخرى.</div>':'')+
     S.admins.map(a=>'<div class="mrow"><div><b>'+esc(a.name)+'</b> <span class="muted">'+esc(a.role)+(a.is_owner?' — المالك':'')+'</span></div>'+
@@ -574,7 +576,8 @@ function vWorkerTasks(){
   const ar=S.workerLang==='ar';
   let html=wTop();
   html+='<div class="wrap">';
-  if(!pushOn()) html+=pushCard(ar?'ar':'ur');
+  html+=installCard();
+  if(!pushOn()&&(installed()||!isIOS)) html+=pushCard(ar?'ar':'ur');
   if(!trackingOn()) html+='<div class="notice" style="direction:rtl">'+(ar?'مشاركة الموقع متوقفة — فعّلها من تبويب الموقع':UR.locOff)+' — <a href="#/worker/location">📍</a></div>';
   html+= open.length? open.map(t=>wTaskCard(t,ar)).join('') : '<div class="card"><p class="muted" style="text-align:center;padding:16px">'+UR.noTasks+'</p></div>';
   if(done.length) html+='<div class="card"><h3>'+UR.tasksDone+' ('+done.length+')</h3>'+done.map(t=>wTaskCard(t,ar)).join('')+'</div>';
@@ -659,6 +662,31 @@ function pushCard(lang){
   return '<div class="card"><h3>'+T.h+'</h3>'+b+'</div>';
 }
 window.pushEnable=pushEnable;
+/* ---------- install app button ---------- */
+let deferredInstall=null;
+window.addEventListener('beforeinstallprompt',e=>{ e.preventDefault(); deferredInstall=e; if(S&&S.session&&S.session.role&&!(location.hash||'').includes('tasks/new')) render(); });
+window.addEventListener('appinstalled',()=>{ deferredInstall=null; localStorage.setItem('saed_installed','1'); toast('تم التثبيت ✓ افتح التطبيق من أيقونته وفعّل الإشعارات'); });
+const installed=()=>isStandalone();
+async function installApp(){
+  if(deferredInstall){
+    deferredInstall.prompt();
+    try{ const r=await deferredInstall.userChoice; if(r&&r.outcome==='accepted') localStorage.setItem('saed_installed','1'); }catch(e){}
+    deferredInstall=null; render(); return;
+  }
+  const m=document.createElement('div'); m.className='modal';
+  const ios=isIOS;
+  const ar=ios?'١) افتح هذه الصفحة في Safari. ٢) اضغط زر المشاركة (المربع والسهم للأعلى). ٣) اختر «إضافة إلى الشاشة الرئيسية» ثم «إضافة». ٤) افتح «ساعد» من الأيقونة وفعّل الإشعارات.'
+            :'اضغط على قائمة المتصفح ⋮ ثم «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية». ثم افتح «ساعد» من الأيقونة وفعّل الإشعارات.';
+  const ur=ios?'۱) اس صفحے کو سفاری میں کھولیں۔ ۲) شیئر بٹن دبائیں (چوکور اور اوپر تیر)۔ ۳) «ہوم اسکرین میں شامل کریں» چنیں پھر «شامل کریں»۔ ۴) آئیکن «ساعد» سے کھولیں اور اطلاعات فعال کریں۔'
+            :'براؤزر کے مینو ⋮ میں «ایپ انسٹال کریں» یا «ہوم اسکرین میں شامل کریں» دبائیں۔ پھر آئیکن «ساعد» سے کھولیں اور اطلاعات فعال کریں۔';
+  m.innerHTML='<div class="box" style="max-width:420px;padding:18px"><h3>تثبيت التطبيق / ایپ انسٹال کریں</h3><p style="line-height:1.9">'+ar+'</p><hr><p style="line-height:1.9" dir="rtl">'+ur+'</p><div class="btnrow"><button class="btn" onclick="this.closest(\'.modal\').remove()">حسناً / ٹھیک ہے</button></div></div>';
+  document.body.appendChild(m);
+}
+function installCard(){
+  if(installed()) return '';
+  return '<div class="card"><h3>تثبيت التطبيق / ایپ انسٹال کریں</h3><p class="muted">ثبّت «ساعد» على شاشتك الرئيسية ليعمل كتطبيق ويصلك الإشعارات.<br>«ساعد» کو ہوم اسکرین پر انسٹال کریں تاکہ اطلاعات ملیں۔</p><div class="btnrow"><button class="btn" onclick="installApp()">📲 تثبيت التطبيق / انسٹال</button></div></div>';
+}
+window.installApp=installApp;
 const A={
   async logout(){
     stopTracking();
