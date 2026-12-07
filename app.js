@@ -54,9 +54,52 @@ function seed(){
     workerLang:'ur'
   };
 }
-let S;
-try{ S = JSON.parse(localStorage.getItem(LS_KEY)) || seed(); }catch(e){ S = seed(); }
-function save(){ try{ localStorage.setItem(LS_KEY, JSON.stringify(S)); }catch(e){ toast('مساحة التخزين ممتلئة — احذف بعض الصور'); } }
+/* ---------- Supabase sync layer (free tier) ---------- */
+const SUPA_URL='https://pcsywxaswpajhweshiyk.supabase.co';
+const SUPA_KEY='sb_publishable_o-fREHJ5FYlnSKoPDriWVw__En17bBa';
+const LS_SES = LS_KEY+'_session';
+let S=null, ONLINE=true;
+
+async function api(path,opts){
+  opts=opts||{};
+  const r=await fetch(SUPA_URL+'/rest/v1/'+path,{method:opts.method||'GET',
+    headers:{apikey:SUPA_KEY,Authorization:'Bearer '+SUPA_KEY,'Content-Type':'application/json',Prefer:opts.prefer||'return=minimal'},
+    body:opts.body?JSON.stringify(opts.body):undefined});
+  if(!r.ok) throw new Error('api '+r.status);
+  if(r.status===204) return null;
+  const t=await r.text(); return t?JSON.parse(t):null;
+}
+const upsertRow=(table,row)=>api(table,{method:'POST',body:row,prefer:'resolution=merge-duplicates,return=minimal'});
+function toMoneyRow(m){ return {id:m.id,worker_id:m.workerId,type:m.type,amount:m.amount,cat:m.cat,note:m.note,date:m.date}; }
+function fromMoneyRow(r){ return {id:r.id,workerId:r.worker_id,type:r.type,amount:r.amount,cat:r.cat,note:r.note,date:r.date}; }
+const delRow=(table,col,val)=>api(table+'?'+col+'=eq.'+encodeURIComponent(val),{method:'DELETE'});
+
+function toTaskRow(t){ return {id:t.id,worker_id:t.workerId,title_ar:t.title_ar,title_ur:t.title_ur,
+  notes_ar:t.notes_ar,notes_ur:t.notes_ur,time:t.time,place:t.place,photos:t.photos,status:t.status,
+  proof:t.proof,created_at:t.createdAt,done_at:t.doneAt}; }
+function fromTaskRow(r){ return {id:r.id,workerId:r.worker_id,title_ar:r.title_ar,title_ur:r.title_ur,
+  notes_ar:r.notes_ar,notes_ur:r.notes_ur,time:r.time,place:r.place,photos:r.photos||[],status:r.status,
+  proof:r.proof,createdAt:r.created_at,doneAt:r.done_at}; }
+
+async function seedRemote(s){
+  for(const a of s.admins) await upsertRow('admins',a);
+  for(const w of s.workers) await upsertRow('workers',w);
+  for(const t of s.tasks) await upsertRow('tasks',toTaskRow(t));
+  for(const m of s.accounting) await upsertRow('accounting',toMoneyRow(m));
+  for(const wid of Object.keys(s.tracks)) await upsertRow('tracks',{worker_id:wid,points:s.tracks[wid],updated_at:new Date().toISOString()});
+}
+async function loadAll(){
+  const res=await Promise.all([api('admins?select=*'),api('workers?select=*'),api('tasks?select=*'),api('accounting?select=*'),api('tracks?select=*')]);
+  const admins=res[0],workers=res[1],tasks=res[2],accounting=res[3].map(fromMoneyRow),tracks=res[4];
+  if(!admins.length && !workers.length){ const s=seed(); await seedRemote(s); return s; }
+  const tr={}; tracks.forEach(r=>{tr[r.worker_id]=r.points||[];});
+  return {admins:admins,workers:workers,tasks:tasks.map(fromTaskRow),accounting:accounting,tracks:tr,
+    tcache:(S?S.tcache:{}),session:(S?S.session:{role:null,adminId:null,workerId:null}),workerLang:(S?S.workerLang:'ur')};
+}
+function saveLocal(){ try{ localStorage.setItem(LS_KEY, JSON.stringify(S)); }catch(e){ toast('مساحة التخزين ممتلئة — احذف بعض الصور'); } }
+function saveSession(){ try{ sessionStorage.setItem(LS_SES, JSON.stringify(S.session)); }catch(e){} }
+function save(){ saveLocal(); saveSession(); }
+function push(fn){ fn().then(()=>{ONLINE=true;}).catch(e=>{ ONLINE=false; toast('تعذر الحفظ في الخادم — سيعاد المحاولة'); }); }
 
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -129,13 +172,20 @@ function setTracking(on){
       const arr=S.tracks[wid]=S.tracks[wid]||[];
       const p={t:Date.now(),lat:+pos.coords.latitude.toFixed(6),lng:+pos.coords.longitude.toFixed(6)};
       const last=arr[arr.length-1];
-      if(!last || dist(last,p)>25 || p.t-last.t>45e3){ arr.push(p); if(arr.length>800) arr.splice(0,arr.length-800); save(); }
+      if(!last || dist(last,p)>25 || p.t-last.t>45e3){ arr.push(p); if(arr.length>800) arr.splice(0,arr.length-800); saveLocal(); trackSync(wid); }
       localStorage.setItem(LS_KEY+'_trackon','1');
     }, err=>{ toast('تعذر تحديد الموقع: '+err.message); stopTracking(); }, {enableHighAccuracy:false,maximumAge:30e3,timeout:25e3});
   } else { stopTracking(); }
 }
 function stopTracking(){ if(watchId!=null){ navigator.geolocation.clearWatch(watchId); watchId=null; } localStorage.setItem(LS_KEY+'_trackon','0'); }
 function trackingOn(){ return localStorage.getItem(LS_KEY+'_trackon')==='1' && watchId!=null; }
+const _trackTimer={};
+function trackSync(wid){
+  if(_trackTimer[wid]) return;
+  _trackTimer[wid]=setTimeout(()=>{ _trackTimer[wid]=null;
+    push(()=>upsertRow('tracks',{worker_id:wid,points:S.tracks[wid]||[],updated_at:new Date().toISOString()}));
+  },8000);
+}
 
 /* ---------- shell / router ---------- */
 function topbar(title, who){
@@ -508,58 +558,97 @@ const A={
       place:pickPoint?{...pickPoint,label}:null,photos:[...pendingPhotos],status:'new',proof:null,
       createdAt:new Date().toISOString(),doneAt:null};
     S.tasks.push(t); pendingPhotos=[]; pickPoint=null; pickMarker=null; save();
+    push(()=>upsertRow('tasks',toTaskRow(t)));
     toast(tur?'أُرسلت المهمة مترجمة ✓':'أُرسلت بالعربية (تعذرت الترجمة الآن)');
     location.hash='#/admin/task/'+t.id;
   },
-  delTask(id){ if(!confirm('حذف هذه المهمة؟')) return; S.tasks=S.tasks.filter(t=>t.id!==id); save(); location.hash='#/admin/tasks'; },
-  accept(id){ const t=S.tasks.find(x=>x.id===id); if(t){ t.status='accepted'; save(); render(); toast(UR.accepted+' ✓'); } },
+  delTask(id){ if(!confirm('حذف هذه المهمة؟')) return; S.tasks=S.tasks.filter(t=>t.id!==id); save(); push(()=>delRow('tasks','id',id)); location.hash='#/admin/tasks'; },
+  accept(id){ const t=S.tasks.find(x=>x.id===id); if(t){ t.status='accepted'; save(); push(()=>upsertRow('tasks',toTaskRow(t))); render(); toast(UR.accepted+' ✓'); } },
   askProof(id){ const inp=$('#proof_'+id); if(inp) inp.click(); },
   async sendProof(id,input){
     if(!input.files||!input.files[0]) return;
     const t=S.tasks.find(x=>x.id===id); if(!t) return;
-    try{ t.proof=await fileToThumb(input.files[0]); t.status='done'; t.doneAt=new Date().toISOString(); save(); render(); toast(UR.sent+' ✓'); }
+    try{ t.proof=await fileToThumb(input.files[0]); t.status='done'; t.doneAt=new Date().toISOString(); save(); push(()=>upsertRow('tasks',toTaskRow(t))); render(); toast(UR.sent+' ✓'); }
     catch(e){ toast('تعذر حفظ الصورة'); }
   },
-  clearTrack(wid){ if(!confirm('مسح سجل النقاط؟')) return; S.tracks[wid]=[]; save(); render(); },
+  clearTrack(wid){ if(!confirm('مسح سجل النقاط؟')) return; S.tracks[wid]=[]; save(); push(()=>upsertRow('tracks',{worker_id:wid,points:[],updated_at:new Date().toISOString()})); render(); },
   moneyWorker(v){ S._moneyWorker=v; render(); },
   addMoney(){
     const amount=Number($('#m_amount').value);
     if(!amount||amount<=0) return toast('أدخل مبلغاً صحيحاً');
     const type=$('#m_type').value;
     const cat=type==='salary'?'راتب':type==='car'?'قسط سيارة':($('#m_note').value.includes('بنزين')?'وقود':'مصروف');
-    S.accounting.push({id:uid(),workerId:$('#m_worker').value,type,amount,cat,note:$('#m_note').value.trim(),date:$('#m_date').value});
-    save(); render(); toast('حُفظ القيد ✓');
+    const row={id:uid(),workerId:$('#m_worker').value,type,amount,cat,note:$('#m_note').value.trim(),date:$('#m_date').value};
+    S.accounting.push(row);
+    save(); push(()=>upsertRow('accounting',toMoneyRow(row))); render(); toast('حُفظ القيد ✓');
   },
   paySalary(){
     const wid=$('#m_worker').value; const w=worker(wid);
     if(!w.salary) return toast('لا يوجد راتب مسجل لهذا العامل');
     const month=new Date().toISOString().slice(0,7);
     if(S.accounting.some(m=>m.workerId===wid&&m.type==='salary'&&m.date&&m.date.startsWith(month))) return toast('راتب هذا الشهر مدفوع مسبقاً');
-    S.accounting.push({id:uid(),workerId:wid,type:'salary',amount:w.salary,cat:'راتب',note:'راتب شهر '+month,date:new Date().toISOString().slice(0,10)});
-    save(); render(); toast('صُرف الراتب '+money(w.salary)+' ✓');
+    const row={id:uid(),workerId:wid,type:'salary',amount:w.salary,cat:'راتب',note:'راتب شهر '+month,date:new Date().toISOString().slice(0,10)};
+    S.accounting.push(row);
+    save(); push(()=>upsertRow('accounting',toMoneyRow(row))); render(); toast('صُرف الراتب '+money(w.salary)+' ✓');
   },
-  delMoney(id){ if(!confirm('حذف القيد؟')) return; S.accounting=S.accounting.filter(m=>m.id!==id); save(); render(); },
+  delMoney(id){ if(!confirm('حذف القيد؟')) return; S.accounting=S.accounting.filter(m=>m.id!==id); save(); push(()=>delRow('accounting','id',id)); render(); },
   addAdmin(){
     const name=$('#na_name').value.trim(), pin=$('#na_pin').value.trim();
     if(!name||pin.length<4) return toast('أدخل الاسم ورقماً سرياً من 4 خانات');
-    S.admins.push({id:uid(),name,role:$('#na_role').value.trim()||'مدير',pin}); save(); render(); toast('أُضيف المدير ✓');
+    const row={id:uid(),name,role:$('#na_role').value.trim()||'مدير',pin};
+    S.admins.push(row); save(); push(()=>upsertRow('admins',row)); render(); toast('أُضيف المدير ✓');
   },
-  delAdmin(id){ if(!confirm('حذف هذا المدير؟')) return; S.admins=S.admins.filter(a=>a.id!==id); save(); render(); },
+  delAdmin(id){ if(!confirm('حذف هذا المدير؟')) return; S.admins=S.admins.filter(a=>a.id!==id); save(); push(()=>delRow('admins','id',id)); render(); },
   changePin(id){ const a=S.admins.find(x=>x.id===id); const p=prompt('الرقم السري الجديد لـ '+a.name+':');
-    if(p&&p.trim().length>=4){ a.pin=p.trim(); save(); toast('تغيّر الرقم ✓'); } },
+    if(p&&p.trim().length>=4){ a.pin=p.trim(); save(); push(()=>upsertRow('admins',a)); toast('تغيّر الرقم ✓'); } },
   addWorker(){
     const name=$('#nw_name').value.trim(); if(!name) return toast('أدخل اسم العامل');
-    S.workers.push({id:uid(),name,job:$('#nw_job').value.trim()||'عامل',phone:'',salary:Number($('#nw_salary').value)||0,lang:'ur'});
-    save(); render(); toast('أُضيف العامل ✓');
+    const row={id:uid(),name,job:$('#nw_job').value.trim()||'عامل',phone:'',salary:Number($('#nw_salary').value)||0,lang:'ur'};
+    S.workers.push(row);
+    save(); push(()=>upsertRow('workers',row)); render(); toast('أُضيف العامل ✓');
   },
   delWorker(id){ if(!confirm('حذف العامل وكل مهامه؟')) return;
     S.workers=S.workers.filter(w=>w.id!==id); S.tasks=S.tasks.filter(t=>t.workerId!==id);
-    S.accounting=S.accounting.filter(m=>m.workerId!==id); delete S.tracks[id]; save(); render(); },
+    S.accounting=S.accounting.filter(m=>m.workerId!==id); delete S.tracks[id]; save();
+    push(async()=>{ await delRow('workers','id',id); await delRow('tasks','worker_id',id); await delRow('accounting','worker_id',id); await delRow('tracks','worker_id',id); });
+    render(); },
   toggleTrack(on){ if(on){ setTracking(true); setTimeout(render,700); } else { stopTracking(); render(); } },
   resetAll(){ if(!confirm('سيتم مسح كل شيء والعودة للبيانات التجريبية. متابعة؟')) return;
-    stopTracking(); localStorage.removeItem(LS_KEY); localStorage.removeItem(LS_KEY+'_trackon'); S=seed(); save(); location.hash='#/'; }
+    stopTracking(); localStorage.removeItem(LS_KEY); localStorage.removeItem(LS_KEY+'_trackon');
+    (async()=>{ try{
+      await api('tasks?id=neq.__none__',{method:'DELETE'});
+      await api('accounting?id=neq.__none__',{method:'DELETE'});
+      await api('tracks?worker_id=neq.__none__',{method:'DELETE'});
+      await api('workers?id=neq.__none__',{method:'DELETE'});
+      await api('admins?id=neq.__none__',{method:'DELETE'});
+      S=seed(); await seedRemote(S); save(); location.hash='#/'; location.reload();
+    }catch(e){ toast('تعذرت إعادة التعيين من الخادم'); } })(); }
 };
 window.A=A;
 window.addEventListener('hashchange',render);
-render();
+
+async function boot(){
+  try{ S=await loadAll(); ONLINE=true; }
+  catch(e){ ONLINE=false; try{ S=JSON.parse(localStorage.getItem(LS_KEY)); }catch(e2){} if(!S) S=seed(); }
+  try{ const ses=JSON.parse(sessionStorage.getItem(LS_SES)||'null'); if(ses&&ses.role) S.session=ses; }catch(e){}
+  saveLocal(); render();
+  if(!ONLINE) toast('وضع غير متصل — البيانات من الذاكرة المحلية');
+}
+let _pollBusy=false;
+setInterval(async()=>{
+  if(!S||_pollBusy||document.hidden) return;
+  const h=location.hash||'';
+  if(h.includes('tasks/new')) return;
+  _pollBusy=true;
+  try{
+    const fresh=await loadAll();
+    const a=JSON.stringify({admins:fresh.admins,workers:fresh.workers,tasks:fresh.tasks,accounting:fresh.accounting,tracks:fresh.tracks});
+    const b=JSON.stringify({admins:S.admins,workers:S.workers,tasks:S.tasks,accounting:S.accounting,tracks:S.tracks});
+    if(a!==b){ fresh.session=S.session; fresh.workerLang=S.workerLang; fresh.tcache=S.tcache; S=fresh; saveLocal(); render(); }
+    ONLINE=true;
+  }catch(e){ ONLINE=false; }
+  _pollBusy=false;
+},12000);
+
+boot();
 if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{}); }
