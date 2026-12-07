@@ -105,10 +105,10 @@ async function loadAll(){
   return {admins:[],workers:[],tasks:[],accounting:[],tracks:{},settings:DEF_HOURS,workersPub:pub||[],...keep};
 }
 async function refresh(){ S=await loadAll(); saveLocal(); }
-function saveLocal(){ try{ localStorage.setItem(LS_KEY, JSON.stringify(S)); }catch(e){ toast(L('مساحة التخزين ممتلئة','اسٹوریج بھر گیا ہے')); } }
+function saveLocal(){ try{ localStorage.setItem(LS_KEY, JSON.stringify(S)); }catch(e){ toast(TL('مساحة التخزين ممتلئة','اسٹوریج بھر گیا ہے')); } }
 function saveSession(){ try{ localStorage.setItem(LS_SES, JSON.stringify(S.session)); }catch(e){} }
 function save(){ saveLocal(); saveSession(); }
-function push(fn){ fn().then(()=>{ONLINE=true;}).catch(e=>{ ONLINE=false; toast(L('تعذر الحفظ في الخادم — سيعاد المحاولة','سرور میں محفوظ نہیں ہو سکا — دوبارہ کوشش ہوگی')); }); }
+function push(fn){ fn().then(()=>{ONLINE=true;}).catch(e=>{ ONLINE=false; toast(TL('تعذر الحفظ في الخادم — سيعاد المحاولة','سرور میں محفوظ نہیں ہو سکا — دوبارہ کوشش ہوگی')); }); }
 
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -127,7 +127,7 @@ function dist(a,b){ const R=6371e3, rad=Math.PI/180;
   return 2*R*Math.asin(Math.sqrt(h)); }
 const worker = id => S.workers.find(w=>w.id===id) || {name:'—',job:''};
 const wLang=()=>{ const w=(location.hash||'').startsWith('#/worker')||(S&&S.session&&S.session.role==='worker'); return w&&!(S&&S.workerLang==='ar')?'ur':'ar'; };
-const L=(ar,ur)=>wLang()==='ur'?ur:ar;
+const TL=(ar,ur)=>wLang()==='ur'?ur:ar;
 const wUr=()=>wLang()==='ur'&&(location.hash||'').startsWith('#/worker');
 function toast(msg){ const t=document.createElement('div'); t.textContent=msg;
   t.style.cssText='position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:#1d2530;color:#fff;padding:10px 18px;border-radius:10px;z-index:2000;font-size:.9rem;max-width:90vw;text-align:center;';
@@ -218,17 +218,17 @@ function pruneTracks(wid){
 }
 function setTracking(on){
   if(on && 'geolocation' in navigator){
-    if(!inWorkHours()){ stopTracking(); toast(L('مشاركة الموقع تعمل فقط خلال ساعات العمل (','لوکیشن صرف کام کے اوقات میں چلتی ہے (')+trackWindow().start+'–'+trackWindow().end+')'); return; }
+    if(!inWorkHours()){ stopTracking(); toast(TL('مشاركة الموقع تعمل فقط خلال ساعات العمل (','لوکیشن صرف کام کے اوقات میں چلتی ہے (')+trackWindow().start+'–'+trackWindow().end+')'); return; }
     if(watchId!=null) return;
     watchId=navigator.geolocation.watchPosition(pos=>{
-      if(!inWorkHours()){ stopTracking(); toast(L('توقفت المشاركة — خارج ساعات العمل','شیئرنگ بند — کام کے اوقات ختم')); render(); return; }
+      if(!inWorkHours()){ stopTracking(); toast(TL('توقفت المشاركة — خارج ساعات العمل','شیئرنگ بند — کام کے اوقات ختم')); render(); return; }
       const wid=S.session.workerId; if(!wid) return;
       const arr=S.tracks[wid]=S.tracks[wid]||[];
       const p={t:Date.now(),lat:+pos.coords.latitude.toFixed(6),lng:+pos.coords.longitude.toFixed(6)};
       const last=arr[arr.length-1];
       if(!last || dist(last,p)>25 || p.t-last.t>45e3){ arr.push(p); if(arr.length>800) arr.splice(0,arr.length-800); saveLocal(); trackSync(wid); }
       localStorage.setItem(LS_KEY+'_trackon','1');
-    }, err=>{ toast(L('تعذر تحديد الموقع: ','لوکیشن معلوم نہیں ہو سکی: ')+err.message); stopTracking(); }, {enableHighAccuracy:false,maximumAge:30e3,timeout:25e3});
+    }, err=>{ toast(TL('تعذر تحديد الموقع: ','لوکیشن معلوم نہیں ہو سکی: ')+err.message); stopTracking(); }, {enableHighAccuracy:false,maximumAge:30e3,timeout:25e3});
   } else { stopTracking(); }
 }
 function stopTracking(){ if(watchId!=null){ navigator.geolocation.clearWatch(watchId); watchId=null; } localStorage.setItem(LS_KEY+'_trackon','0'); }
@@ -666,14 +666,14 @@ async function pushSave(sub){
 }
 async function pushEnable(){
   try{
-    if(!pushSupported()) { toast(isIOS?L('على آيفون: أضف التطبيق إلى الشاشة الرئيسية أولاً','آئی فون پر: پہلے ایپ کو ہوم اسکرین میں شامل کریں'):L('المتصفح لا يدعم الإشعارات','یہ براؤزر اطلاعات کو سپورٹ نہیں کرتا')); return; }
+    if(!pushSupported()) { toast(isIOS?TL('على آيفون: أضف التطبيق إلى الشاشة الرئيسية أولاً','آئی فون پر: پہلے ایپ کو ہوم اسکرین میں شامل کریں'):TL('المتصفح لا يدعم الإشعارات','یہ براؤزر اطلاعات کو سپورٹ نہیں کرتا')); return; }
     const perm=await Notification.requestPermission();
-    if(perm!=='granted'){ toast(L('لم يُسمح بالإشعارات — فعّلها من إعدادات الجهاز','اطلاعات کی اجازت نہیں ملی — فون کی سیٹنگز میں آن کریں')); render(); return; }
+    if(perm!=='granted'){ toast(TL('لم يُسمح بالإشعارات — فعّلها من إعدادات الجهاز','اطلاعات کی اجازت نہیں ملی — فون کی سیٹنگز میں آن کریں')); render(); return; }
     const reg=await navigator.serviceWorker.ready;
     let sub=await reg.pushManager.getSubscription();
     if(!sub) sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:u8(VAPID_PUB)});
-    await pushSave(sub); localStorage.setItem('saed_push_on','1'); toast(L('تم تفعيل الإشعارات ✓','اطلاعات فعال ہو گئیں ✓')); render();
-  }catch(e){ toast(L('تعذر تفعيل الإشعارات','اطلاعات فعال نہیں ہو سکیں')); }
+    await pushSave(sub); localStorage.setItem('saed_push_on','1'); toast(TL('تم تفعيل الإشعارات ✓','اطلاعات فعال ہو گئیں ✓')); render();
+  }catch(e){ toast(TL('تعذر تفعيل الإشعارات','اطلاعات فعال نہیں ہو سکیں')); }
 }
 async function pushResync(){
   try{
@@ -714,7 +714,7 @@ window.pushEnable=pushEnable;
 /* ---------- install app button ---------- */
 let deferredInstall=null;
 window.addEventListener('beforeinstallprompt',e=>{ e.preventDefault(); deferredInstall=e; if(S&&S.session&&S.session.role&&!(location.hash||'').includes('tasks/new')) render(); });
-window.addEventListener('appinstalled',()=>{ deferredInstall=null; localStorage.setItem('saed_installed','1'); toast(L('تم التثبيت ✓ افتح التطبيق من أيقونته وفعّل الإشعارات','انسٹال ہو گیا ✓ آئیکن سے ایپ کھولیں اور اطلاعات فعال کریں')); });
+window.addEventListener('appinstalled',()=>{ deferredInstall=null; localStorage.setItem('saed_installed','1'); toast(TL('تم التثبيت ✓ افتح التطبيق من أيقونته وفعّل الإشعارات','انسٹال ہو گیا ✓ آئیکن سے ایپ کھولیں اور اطلاعات فعال کریں')); });
 const installed=()=>isStandalone();
 async function installApp(){
   if(deferredInstall){
@@ -851,7 +851,7 @@ const A={
       t.proof=proof; t.status='done'; t.doneAt=new Date().toISOString(); save();
       push(()=>updateRow('tasks',t.id,{status:'done',done_at:t.doneAt,proof:proof}));
       render(); toast(UR.sent+' ✓');
-    }catch(e){ toast(L('تعذر حفظ الصورة','تصویر محفوظ نہیں ہو سکی')); }
+    }catch(e){ toast(TL('تعذر حفظ الصورة','تصویر محفوظ نہیں ہو سکی')); }
   },
   clearTrack(wid){ if(!confirm('مسح سجل النقاط؟')) return; S.tracks[wid]=[]; save(); push(()=>upsertRow('tracks',{worker_id:wid,points:[],updated_at:new Date().toISOString()})); render(); },
   accMonth(v){ S._accMonth=v||curMonth(); render(); },
@@ -950,7 +950,7 @@ async function boot(){
   try{ S=await loadAll(); ONLINE=true; }catch(e){ ONLINE=false; }
   if(restored && S.session.role==='admin'){ saveSession(); if(bioOn()&&bioSupported()) S.locked=true; }
   saveLocal(); render();
-  if(!ONLINE) toast(L('تعذر الاتصال بالخادم — أعد المحاولة','سرور سے رابطہ نہیں ہو سکا — دوبارہ کوشش کریں'));
+  if(!ONLINE) toast(TL('تعذر الاتصال بالخادم — أعد المحاولة','سرور سے رابطہ نہیں ہو سکا — دوبارہ کوشش کریں'));
 }
 let _pollBusy=false;
 setInterval(async()=>{
