@@ -78,3 +78,6 @@ html[dir="ltr"] .switch input:checked + .sl:before{transform:translateX(26px);}
 .chip{display:inline-block;background:#eef2ee;border:1px solid var(--line);border-radius:8px;padding:4px 9px;font-size:.78rem;margin:2px;}
 .kbd{background:#f1efe9;border:1px solid var(--line);border-radius:6px;padding:1px 7px;font-size:.8rem;}
 @media(min-width:700px){.grid2{grid-template-columns:repeat(4,1fr);}}
+
+#printview{position:fixed;inset:0;background:#fff;z-index:2000;overflow:auto;padding:16px;color:#111;}
+@media print{body>*:not(#printview){display:none!important}#printview{position:static;overflow:visible;padding:0}.noprint{display:none!important}}

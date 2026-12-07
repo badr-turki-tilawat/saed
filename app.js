@@ -55,13 +55,18 @@ async function bioVerify(){
   if(!r) throw new Error('no assertion');
 }
 
+async function manageUser(body){
+  const ses=(await sb.auth.getSession()).data.session; if(!ses) throw new Error('no session');
+  const r=await fetch(SUPA_URL+'/functions/v1/manage-user',{method:'POST',headers:{'Content-Type':'application/json','apikey':SUPA_KEY,'Authorization':'Bearer '+ses.access_token},body:JSON.stringify(body)});
+  const j=await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||('http '+r.status)); return j;
+}
 async function q(p){ const r=await p; if(r&&r.error) throw r.error; return (r&&r.data!==undefined)?r.data:r; }
 const upsertRow=(table,row)=>q(sb.from(table).upsert(row));
 const updateRow=(table,id,patch)=>q(sb.from(table).update(patch).eq('id',id));
 const delRow=(table,col,val)=>q(sb.from(table).delete().eq(col,val));
 
-function toMoneyRow(m){ return {id:m.id,worker_id:m.workerId,type:m.type,amount:m.amount,cat:m.cat,note:m.note,date:m.date}; }
-function fromMoneyRow(r){ return {id:r.id,workerId:r.worker_id,type:r.type,amount:r.amount,cat:r.cat,note:r.note,date:r.date}; }
+function toMoneyRow(m){ return {id:m.id,worker_id:m.workerId||null,type:m.type,amount:m.amount,cat:m.cat,note:m.note,date:m.date,paid_by_name:m.paidByName||null,vehicle:m.vehicle||null,photo:m.photo||null}; }
+function fromMoneyRow(r){ return {id:r.id,workerId:r.worker_id,type:r.type,amount:r.amount,cat:r.cat,note:r.note,date:r.date,paidBy:r.paid_by,paidByName:r.paid_by_name,vehicle:r.vehicle,photo:r.photo}; }
 function toTaskRow(t){ return {id:t.id,worker_id:t.workerId,title_ar:t.title_ar,title_ur:t.title_ur,
   notes_ar:t.notes_ar,notes_ur:t.notes_ur,time:t.time,place:t.place,gmaps:t.gmaps||null,photos:t.photos,status:t.status,
   proof:t.proof,created_at:t.createdAt,done_at:t.doneAt}; }
@@ -481,33 +486,59 @@ function trackMap(){
 }
 
 /* ---------- admin: accounting ---------- */
+const ACC_CATS=['وقود','تغيير زيت','صيانة وإصلاح','غسيل السيارة','تأمين ورسوم','مخالفات','مشتريات منزل','راتب','قسط سيارة','أخرى'];
+const curMonth=()=>{ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); };
+const myAdmin=()=>S.admins.find(a=>a.id===S.session.adminId)||{};
+function accRows(){
+  const mo=S._accMonth||curMonth(), who=S._accWho||'all';
+  return S.accounting.filter(m=>m.date&&m.date.startsWith(mo)&&(who==='all'||(m.paidByName||'—')===who)).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+}
+function accStats(rows){
+  const by=(k)=>{ const o={}; rows.forEach(m=>{ const key=k(m)||'—'; o[key]=(o[key]||0)+Number(m.amount||0); }); return Object.entries(o).sort((a,b)=>b[1]-a[1]); };
+  return {total:rows.reduce((s,m)=>s+Number(m.amount||0),0), cats:by(m=>m.cat), mgrs:by(m=>m.paidByName)};
+}
+function accText(){
+  const mo=S._accMonth||curMonth(); const rows=S.accounting.filter(m=>m.date&&m.date.startsWith(mo)); const st=accStats(rows);
+  let t='تقرير مصاريف ساعد — '+mo+'\n\nالإجمالي: '+money(st.total)+'\n\nحسب من دفع:\n'+(st.mgrs.map(x=>'• '+x[0]+': '+money(x[1])).join('\n')||'—')+'\n\nحسب الفئة:\n'+(st.cats.map(x=>'• '+x[0]+': '+money(x[1])).join('\n')||'—')+'\n\nالتفاصيل:\n'+
+    (rows.sort((a,b)=>a.date.localeCompare(b.date)).map(m=>m.date+' | '+m.cat+' | '+money(m.amount)+' | '+(m.paidByName||'—')+(m.note?' | '+m.note:'')).join('\n')||'—');
+  return t;
+}
+function accReportHtml(){
+  const mo=S._accMonth||curMonth(); const rows=S.accounting.filter(m=>m.date&&m.date.startsWith(mo)).sort((a,b)=>a.date.localeCompare(b.date)); const st=accStats(rows);
+  const tb=(arr)=>'<table style="width:100%;border-collapse:collapse;margin:6px 0 14px">'+arr.map(x=>'<tr><td style="border:1px solid #ccc;padding:5px 8px">'+esc(x[0])+'</td><td style="border:1px solid #ccc;padding:5px 8px;text-align:left;direction:ltr">'+money(x[1])+'</td></tr>').join('')+'</table>';
+  return '<h2 style="margin:0 0 4px">تقرير مصاريف ساعد</h2><p style="margin:0 0 12px;color:#555">الشهر: '+esc(mo)+'</p>'+
+    '<h3>الإجمالي: '+money(st.total)+'</h3><h4>حسب من دفع</h4>'+tb(st.mgrs)+'<h4>حسب الفئة</h4>'+tb(st.cats)+
+    '<h4>التفاصيل ('+rows.length+')</h4><table style="width:100%;border-collapse:collapse;font-size:.85rem"><tr style="background:#eee"><th style="border:1px solid #ccc;padding:4px">التاريخ</th><th style="border:1px solid #ccc;padding:4px">الفئة</th><th style="border:1px solid #ccc;padding:4px">البيان</th><th style="border:1px solid #ccc;padding:4px">دفعه</th><th style="border:1px solid #ccc;padding:4px">المبلغ</th></tr>'+
+    rows.map(m=>'<tr><td style="border:1px solid #ccc;padding:4px">'+esc(m.date)+'</td><td style="border:1px solid #ccc;padding:4px">'+esc(m.cat)+'</td><td style="border:1px solid #ccc;padding:4px">'+esc([m.note,m.vehicle,m.workerId?worker(m.workerId).name:''].filter(Boolean).join(' — '))+'</td><td style="border:1px solid #ccc;padding:4px">'+esc(m.paidByName||'—')+'</td><td style="border:1px solid #ccc;padding:4px;direction:ltr">'+money(m.amount)+'</td></tr>').join('')+'</table>';
+}
 function vMoney(){
-  const sel=S._moneyWorker||'all';
-  const month=new Date().toISOString().slice(0,7);
-  const rows=S.accounting.filter(m=>sel==='all'||m.workerId===sel).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
-  const sum=ty=>rows.filter(m=>m.type===ty).reduce((s,m)=>s+Number(m.amount),0);
-  const monthTotal=rows.filter(m=>m.date&&m.date.startsWith(month)).reduce((s,m)=>s+Number(m.amount),0);
-  let html=topbar('المحاسبة الداخلية','');
+  const mo=S._accMonth||curMonth(), who=S._accWho||'all';
+  const monthRows=S.accounting.filter(m=>m.date&&m.date.startsWith(mo));
+  const st=accStats(monthRows); const rows=accRows();
+  const me=myAdmin(); const mgrNames=[...new Set(S.accounting.map(m=>m.paidByName).filter(Boolean))];
+  let html=topbar('المحاسبة','');
   html+='<div class="wrap">';
-  html+='<div class="card"><label>العامل</label><select onchange="A.moneyWorker(this.value)">'+
-    '<option value="all"'+(sel==='all'?' selected':'')+'>الكل</option>'+
-    S.workers.map(w=>'<option value="'+w.id+'"'+(sel===w.id?' selected':'')+'>'+esc(w.name)+'</option>').join('')+'</select></div>';
-  html+='<div class="grid2">'+
-    '<div class="stat"><div class="num">'+sum('salary').toLocaleString('en-US')+'</div><div class="lbl">رواتب مدفوعة</div></div>'+
-    '<div class="stat"><div class="num">'+sum('expense').toLocaleString('en-US')+'</div><div class="lbl">مصاريف</div></div>'+
-    '<div class="stat"><div class="num">'+sum('car').toLocaleString('en-US')+'</div><div class="lbl">أقساط السيارة</div></div>'+
-    '<div class="stat"><div class="num">'+monthTotal.toLocaleString('en-US')+'</div><div class="lbl">إجمالي هذا الشهر</div></div></div>';
-  html+='<div class="card"><h3>إضافة قيد</h3>'+
-    '<label>العامل</label><select id="m_worker">'+S.workers.map(w=>'<option value="'+w.id+'">'+esc(w.name)+'</option>').join('')+'</select>'+
-    '<label>النوع</label><select id="m_type"><option value="salary">راتب</option><option value="expense">مصروف</option><option value="car">قسط سيارة</option></select>'+
-    '<div class="grid2" style="grid-template-columns:1fr 1fr"><div><label>المبلغ (ر.س)</label><input type="number" id="m_amount" min="0" step="any"></div>'+
-    '<div><label>التاريخ</label><input type="date" id="m_date" value="'+new Date().toISOString().slice(0,10)+'"></div></div>'+
-    '<label>البيان</label><input id="m_note" placeholder="مثال: تعبئة بنزين">'+
-    '<div class="btnrow"><button class="btn" onclick="A.addMoney()">حفظ القيد</button>'+
-    '<button class="btn sec" onclick="A.paySalary()">صرف راتب هذا الشهر</button></div></div>';
-  html+='<div class="card"><h3>السجل ('+rows.length+')</h3>';
-  html+= rows.length? rows.map(m=>'<div class="mrow"><div><b>'+esc(m.note||m.cat)+'</b><br><span class="muted">'+esc(worker(m.workerId).name)+' — '+esc(m.cat)+' — '+esc(m.date)+'</span></div>'+
-    '<div><span class="amt out">-'+money(m.amount)+'</span><br><a href="javascript:A.delMoney(\''+m.id+'\')" class="muted" style="font-size:.75rem">حذف</a></div></div>').join('') : '<p class="muted">لا توجد قيود</p>';
+  html+='<div class="card"><div class="grid2" style="grid-template-columns:1fr 1fr"><div><label>الشهر</label><input type="month" id="acc_month" value="'+esc(mo)+'" onchange="A.accMonth(this.value)"></div>'+
+    '<div><label>من دفع</label><select onchange="A.accWho(this.value)"><option value="all">الكل</option>'+mgrNames.map(n=>'<option value="'+esc(n)+'"'+(who===n?' selected':'')+'>'+esc(n)+'</option>').join('')+'</select></div></div></div>';
+  html+='<div class="card"><h3>تقرير الشهر</h3><div class="stat" style="margin-bottom:8px"><div class="num">'+st.total.toLocaleString('en-US')+'</div><div class="lbl">إجمالي المصاريف (ر.س)</div></div>'+
+    '<b>حسب من دفع</b>'+(st.mgrs.length?st.mgrs.map(x=>'<div class="mrow"><span>'+esc(x[0])+'</span><b>'+money(x[1])+'</b></div>').join(''):'<p class="muted">لا توجد قيود</p>')+
+    '<b style="display:block;margin-top:8px">حسب الفئة</b>'+(st.cats.length?st.cats.map(x=>'<div class="mrow"><span>'+esc(x[0])+'</span><b>'+money(x[1])+'</b></div>').join(''):'<p class="muted">—</p>')+
+    '<div class="btnrow"><button class="btn sm" onclick="A.accPdf()">تصدير PDF</button><button class="btn sm sec" onclick="A.accShare()">مشاركة كنص</button></div></div>';
+  html+='<div class="card"><h3>إضافة مصروف</h3>'+
+    '<p class="muted" style="margin:0 0 6px">الدافع: <b>'+esc(me.name||'')+'</b></p>'+
+    '<div class="grid2" style="grid-template-columns:1fr 1fr"><div><label>التاريخ</label><input type="date" id="m_date" value="'+new Date().toISOString().slice(0,10)+'"></div>'+
+    '<div><label>المبلغ (ر.س)</label><input type="number" id="m_amount" min="0" step="any"></div></div>'+
+    '<label>الفئة</label><select id="m_cat">'+ACC_CATS.map(c=>'<option>'+c+'</option>').join('')+'</select>'+
+    '<div class="grid2" style="grid-template-columns:1fr 1fr"><div><label>السيارة (اختياري)</label><input id="m_vehicle" placeholder="مثال: الكامري"></div>'+
+    '<div><label>العامل (اختياري)</label><select id="m_worker"><option value="">—</option>'+S.workers.map(w=>'<option value="'+w.id+'">'+esc(w.name)+'</option>').join('')+'</select></div></div>'+
+    '<label>البيان (اختياري)</label><input id="m_note" placeholder="مثال: تعبئة بنزين 91">'+
+    '<label>صورة الفاتورة (اختياري)</label><input type="file" id="m_photo" accept="image/*">'+
+    '<div class="btnrow"><button class="btn" id="m_save" onclick="A.addMoney()">حفظ المصروف</button><button class="btn sec" onclick="A.paySalary()">صرف راتب هذا الشهر</button></div></div>';
+  html+='<div class="card"><h3>القيود ('+rows.length+')</h3>';
+  const uidMe=myAdmin().auth_id, owner=!!myAdmin().is_owner;
+  html+= rows.length? rows.map(m=>'<div class="mrow"><div><b>'+esc(m.note||m.cat)+'</b><br><span class="muted">'+esc(m.cat)+' — '+esc(m.date)+' — دفع: '+esc(m.paidByName||'—')+
+      (m.vehicle?' — '+esc(m.vehicle):'')+(m.workerId?' — '+esc(worker(m.workerId).name):'')+'</span>'+(m.photo?'<div class="thumbs">'+imgTag(m.photo)+'</div>':'')+'</div>'+
+    '<div><span class="amt out">-'+money(m.amount)+'</span>'+((owner||m.paidBy===uidMe)?'<br><a href="javascript:A.delMoney(\''+m.id+'\')" class="muted" style="font-size:.75rem">حذف</a>':'')+'</div></div>').join('') : '<p class="muted">لا توجد قيود في هذا الشهر</p>';
   html+='</div></div>'+bottomnav(ADMIN_NAV,'money');
   return html;
 }
@@ -807,42 +838,55 @@ const A={
     }catch(e){ toast('تعذر حفظ الصورة'); }
   },
   clearTrack(wid){ if(!confirm('مسح سجل النقاط؟')) return; S.tracks[wid]=[]; save(); push(()=>upsertRow('tracks',{worker_id:wid,points:[],updated_at:new Date().toISOString()})); render(); },
-  moneyWorker(v){ S._moneyWorker=v; render(); },
-  addMoney(){
+  accMonth(v){ S._accMonth=v||curMonth(); render(); },
+  accWho(v){ S._accWho=v; render(); },
+  async addMoney(){
     const amount=Number($('#m_amount').value);
     if(!amount||amount<=0) return toast('أدخل مبلغاً صحيحاً');
-    const type=$('#m_type').value;
-    const cat=type==='salary'?'راتب':type==='car'?'قسط سيارة':($('#m_note').value.includes('بنزين')?'وقود':'مصروف');
-    const row={id:uid(),workerId:$('#m_worker').value,type,amount,cat,note:$('#m_note').value.trim(),date:$('#m_date').value};
-    S.accounting.push(row);
-    save(); push(()=>upsertRow('accounting',toMoneyRow(row))); render(); toast('حُفظ القيد ✓');
+    const cat=$('#m_cat').value; const type=cat==='راتب'?'salary':cat==='قسط سيارة'?'car':'expense';
+    const btn=$('#m_save'); if(btn){ btn.disabled=true; btn.textContent='جارٍ الحفظ…'; }
+    const row={id:uid(),workerId:$('#m_worker').value||null,type,amount,cat,note:$('#m_note').value.trim(),vehicle:$('#m_vehicle').value.trim(),date:$('#m_date').value||new Date().toISOString().slice(0,10),paidByName:myAdmin().name,paidBy:myAdmin().auth_id,photo:null};
+    const f=$('#m_photo')&&$('#m_photo').files[0];
+    if(f){ try{ const ph=await fileToPhoto(f); row.photo=await uploadPhoto('acc/'+row.id, uid()+'.jpg', ph.blob); }catch(e){ toast('تعذر رفع الصورة — سيُحفظ القيد بدونها'); } }
+    S.accounting.push(row); S._accMonth=row.date.slice(0,7);
+    save(); push(()=>upsertRow('accounting',toMoneyRow(row))); render(); toast('حُفظ المصروف ✓');
   },
   paySalary(){
-    const wid=$('#m_worker').value; const w=worker(wid);
+    const wid=$('#m_worker').value; if(!wid) return toast('اختر العامل أولاً');
+    const w=worker(wid);
     if(!w.salary) return toast('لا يوجد راتب مسجل لهذا العامل');
-    const month=new Date().toISOString().slice(0,7);
+    const month=curMonth();
     if(S.accounting.some(m=>m.workerId===wid&&m.type==='salary'&&m.date&&m.date.startsWith(month))) return toast('راتب هذا الشهر مدفوع مسبقاً');
-    const row={id:uid(),workerId:wid,type:'salary',amount:w.salary,cat:'راتب',note:'راتب شهر '+month,date:new Date().toISOString().slice(0,10)};
+    const row={id:uid(),workerId:wid,type:'salary',amount:w.salary,cat:'راتب',note:'راتب شهر '+month,date:new Date().toISOString().slice(0,10),paidByName:myAdmin().name,paidBy:myAdmin().auth_id};
     S.accounting.push(row);
     save(); push(()=>upsertRow('accounting',toMoneyRow(row))); render(); toast('صُرف الراتب '+money(w.salary)+' ✓');
   },
   delMoney(id){ if(!confirm('حذف القيد؟')) return; S.accounting=S.accounting.filter(m=>m.id!==id); save(); push(()=>delRow('accounting','id',id)); render(); },
+  accShare(){
+    const t=accText();
+    if(navigator.share){ navigator.share({title:'تقرير مصاريف ساعد',text:t}).catch(()=>{}); }
+    else if(navigator.clipboard){ navigator.clipboard.writeText(t).then(()=>toast('نُسخ التقرير — الصقه في واتساب'),()=>toast('تعذر النسخ')); }
+    else toast('المشاركة غير مدعومة');
+  },
+  accPdf(){
+    const d=document.createElement('div'); d.id='printview';
+    d.innerHTML='<div class="noprint" style="text-align:center;margin-bottom:10px"><button class="btn" onclick="window.print()">طباعة / حفظ PDF</button> <button class="btn sec" onclick="document.getElementById(\'printview\').remove()">إغلاق</button><p class="muted">في نافذة الطباعة اختر «حفظ كـ PDF».</p></div>'+accReportHtml();
+    document.body.appendChild(d);
+  },
   async addAdmin(){
     const name=$('#na_name').value.trim(), pass=$('#na_pass').value;
     if(!name||pass.length<6) return toast('أدخل الاسم وكلمة مرور من 6 أحرف على الأقل');
     const id=uid(), email='m-'+id+'@saed.app';
     try{
-      const sb2=supabase.createClient(SUPA_URL,SUPA_KEY,{auth:{persistSession:false}});
-      const d=await q(sb2.auth.signUp({email, password:pass}));
-      if(!d.user) throw new Error('no user');
-      const row={id,name,role:'مدير',auth_id:d.user.id,is_owner:false};
-      try{ await sb2.auth.signOut(); }catch(e){}
+      const d=await manageUser({action:'create',kind:'admin',email,password:pass});
+      const row={id,name,role:'مدير',auth_id:d.id,is_owner:false};
       await q(sb.from('admins').insert(row));
       S.admins.push(row); S._newAdmin={name,email}; saveLocal(); render(); toast('أُضيف المدير ✓');
     }catch(e){ toast('تعذر إضافة المدير — تأكد أن كلمة المرور 6 أحرف فأكثر'); }
   },
-  delAdmin(id){ if(!confirm('حذف هذا المدير؟ (يبقى حساب دخوله محفوظاً لدى الخادم ويُحذف يدوياً من لوحة Supabase)')) return;
-    S.admins=S.admins.filter(a=>a.id!==id); save(); push(()=>delRow('admins','id',id)); render(); },
+  delAdmin(id){ if(!confirm('حذف هذا المدير؟ سيُغلق حساب دخوله نهائياً.')) return;
+    const a=S.admins.find(x=>x.id===id)||{};
+    S.admins=S.admins.filter(x=>x.id!==id); save(); push(async()=>{ await delRow('admins','id',id); if(a.auth_id) await manageUser({action:'delete',auth_id:a.auth_id}).catch(()=>{}); }); render(); },
   async changeMyPass(){
     const p=prompt('كلمة المرور الجديدة (6 أحرف على الأقل):');
     if(!p||p.trim().length<6) return toast('كلمة المرور قصيرة');
@@ -854,19 +898,17 @@ const A={
     const id=uid();
     const code=String(Math.floor(100000+Math.random()*900000));
     try{
-      const sb2=supabase.createClient(SUPA_URL,SUPA_KEY,{auth:{persistSession:false}});
-      const d=await q(sb2.auth.signUp({email:'w-'+id+'@saed.app', password:'saed-'+id+'-'+code}));
-      if(!d.user) throw new Error('no user');
-      const row={id,name,job:$('#nw_job').value.trim()||'عامل',phone:'',salary:Number($('#nw_salary').value)||0,lang:'ur',auth_id:d.user.id};
-      try{ await sb2.auth.signOut(); }catch(e){}
+      const d=await manageUser({action:'create',kind:'worker',email:'w-'+id+'@saed.app',password:'saed-'+id+'-'+code});
+      const row={id,name,job:$('#nw_job').value.trim()||'عامل',phone:'',salary:Number($('#nw_salary').value)||0,lang:'ur',auth_id:d.id};
       await q(sb.from('workers').insert(row));
       S.workers.push(row); S._newWorker={name,code}; saveLocal(); render(); toast('أُضيف العامل ✓');
     }catch(e){ toast('تعذر إضافة العامل'); }
   },
   delWorker(id){ if(!confirm('حذف العامل وكل مهامه؟')) return;
+    const wa=(S.workers.find(w=>w.id===id)||{}).auth_id;
     S.workers=S.workers.filter(w=>w.id!==id); S.tasks=S.tasks.filter(t=>t.workerId!==id);
     S.accounting=S.accounting.filter(m=>m.workerId!==id); delete S.tracks[id]; save();
-    push(async()=>{ await delRow('workers','id',id); await delRow('tasks','worker_id',id); await delRow('accounting','worker_id',id); await delRow('tracks','worker_id',id); });
+    push(async()=>{ await delRow('workers','id',id); await delRow('tasks','worker_id',id); await delRow('accounting','worker_id',id); await delRow('tracks','worker_id',id); if(wa) await manageUser({action:'delete',auth_id:wa}).catch(()=>{}); });
     render(); },
   async saveHours(){
     const s=$('#h_start').value||'06:00', e=$('#h_end').value||'22:00';
@@ -915,7 +957,7 @@ setInterval(async()=>{
     if(wid&&trackingOn()){ const lt=pruneTracks(wid); if(lt.length>((fresh.tracks[wid]||[]).length)) fresh.tracks[wid]=lt; }
     const a=JSON.stringify({admins:fresh.admins,workers:fresh.workers,tasks:fresh.tasks,accounting:fresh.accounting,tracks:fresh.tracks,settings:fresh.settings,workersPub:fresh.workersPub});
     const b=JSON.stringify({admins:S.admins,workers:S.workers,tasks:S.tasks,accounting:S.accounting,tracks:S.tracks,settings:S.settings,workersPub:S.workersPub});
-    if(a!==b){ fresh.session=S.session; fresh.workerLang=S.workerLang; fresh.tcache=S.tcache; fresh._moneyWorker=S._moneyWorker; fresh._newAdmin=S._newAdmin; fresh._newWorker=S._newWorker; S=fresh; saveLocal();
+    if(a!==b){ fresh.session=S.session; fresh.workerLang=S.workerLang; fresh.tcache=S.tcache; fresh._accMonth=S._accMonth; fresh._accWho=S._accWho; fresh._newAdmin=S._newAdmin; fresh._newWorker=S._newWorker; S=fresh; saveLocal();
       const dirty=[...document.querySelectorAll('input,textarea')].some(el=>el.type!=='file'&&el.type!=='checkbox'&&el.value&&el.offsetParent);
       if(!dirty) render(); }
     ONLINE=true;
