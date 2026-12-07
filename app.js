@@ -679,7 +679,7 @@ async function installApp(){
             :'اضغط على قائمة المتصفح ⋮ ثم «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية». ثم افتح «ساعد» من الأيقونة وفعّل الإشعارات.';
   const ur=ios?'۱) اس صفحے کو سفاری میں کھولیں۔ ۲) شیئر بٹن دبائیں (چوکور اور اوپر تیر)۔ ۳) «ہوم اسکرین میں شامل کریں» چنیں پھر «شامل کریں»۔ ۴) آئیکن «ساعد» سے کھولیں اور اطلاعات فعال کریں۔'
             :'براؤزر کے مینو ⋮ میں «ایپ انسٹال کریں» یا «ہوم اسکرین میں شامل کریں» دبائیں۔ پھر آئیکن «ساعد» سے کھولیں اور اطلاعات فعال کریں۔';
-  m.innerHTML='<div class="box" style="max-width:420px;padding:18px"><h3>تثبيت التطبيق / ایپ انسٹال کریں</h3><p style="line-height:1.9">'+ar+'</p><hr><p style="line-height:1.9" dir="rtl">'+ur+'</p><div class="btnrow"><button class="btn" onclick="this.closest(\'.modal\').remove()">حسناً / ٹھیک ہے</button></div></div>';
+  m.innerHTML='<div class="box" style="max-width:420px;padding:18px;background:#fff;color:#222;border-radius:14px;max-height:90vh;overflow:auto"><h3>تثبيت التطبيق / ایپ انسٹال کریں</h3><p style="line-height:1.9">'+ar+'</p><hr><p style="line-height:1.9" dir="rtl">'+ur+'</p><div class="btnrow"><button class="btn" onclick="this.closest(\'.modal\').remove()">حسناً / ٹھیک ہے</button></div></div>';
   document.body.appendChild(m);
 }
 function installCard(){
