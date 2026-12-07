@@ -1,4 +1,4 @@
-const CACHE = 'saed-v12';
+const CACHE = 'saed-v13';
 const SHELL = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest', './icon.svg'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -28,4 +28,16 @@ self.addEventListener('fetch', e => {
       return res;
     }).catch(() => caches.match(e.request).then(hit => hit || caches.match('./index.html')))
   );
+});
+
+self.addEventListener('push', e => {
+  let d = {}; try { d = e.data.json(); } catch (x) { d = { title: 'ساعد', body: e.data ? e.data.text() : '' }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'ساعد', { body: d.body || '', icon: 'icon-192.png', badge: 'icon-192.png', tag: 'saed-' + Date.now(), dir: 'rtl', lang: 'ar', data: { url: d.url || './' } }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cs => {
+    for (const c of cs) { if ('focus' in c) return c.focus(); }
+    return self.clients.openWindow(self.registration.scope);
+  }));
 });

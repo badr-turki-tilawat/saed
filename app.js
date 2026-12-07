@@ -336,6 +336,7 @@ function vDash(){
   const spent=S.accounting.filter(m=>m.date && m.date.startsWith(month)).reduce((s,m)=>s+Number(m.amount),0);
   let html=topbar('ساعد — لوحة الإدارة', me.name||'');
   html+='<div class="wrap">';
+  if(!pushOn()) html+=pushCard('ar');
   html+='<div class="grid2">'+
     '<div class="stat"><div class="num">'+open+'</div><div class="lbl">مهام مفتوحة</div></div>'+
     '<div class="stat"><div class="num">'+doneToday+'</div><div class="lbl">أُنجزت اليوم</div></div>'+
@@ -517,6 +518,7 @@ function vSettings(){
   const iown=!!me.is_owner;
   let html=topbar('الإعدادات','');
   html+='<div class="wrap">';
+  html+=pushCard('ar');
   html+='<div class="card"><h3>حسابات الإدارة ('+S.admins.length+')</h3>'+
     (S._newAdmin?'<div class="notice">حساب <b>'+esc(S._newAdmin.name)+'</b> جاهز — بريد الدخول: <span class="kbd" style="direction:ltr">'+esc(S._newAdmin.email)+'</span> وكلمة المرور التي اخترتها. أعطِه إياها الآن، لا يظهر البريد مرة أخرى.</div>':'')+
     S.admins.map(a=>'<div class="mrow"><div><b>'+esc(a.name)+'</b> <span class="muted">'+esc(a.role)+(a.is_owner?' — المالك':'')+'</span></div>'+
@@ -572,6 +574,7 @@ function vWorkerTasks(){
   const ar=S.workerLang==='ar';
   let html=wTop();
   html+='<div class="wrap">';
+  if(!pushOn()) html+=pushCard(ar?'ar':'ur');
   if(!trackingOn()) html+='<div class="notice" style="direction:rtl">'+(ar?'مشاركة الموقع متوقفة — فعّلها من تبويب الموقع':UR.locOff)+' — <a href="#/worker/location">📍</a></div>';
   html+= open.length? open.map(t=>wTaskCard(t,ar)).join('') : '<div class="card"><p class="muted" style="text-align:center;padding:16px">'+UR.noTasks+'</p></div>';
   if(done.length) html+='<div class="card"><h3>'+UR.tasksDone+' ('+done.length+')</h3>'+done.map(t=>wTaskCard(t,ar)).join('')+'</div>';
@@ -615,6 +618,47 @@ function vWorkerLoc(){
 }
 
 /* ---------- actions ---------- */
+/* ---------- push notifications (Web Push via free Supabase Edge Function) ---------- */
+const VAPID_PUB='BGKzxj-FQEa1429UrD0EFMqjtFuppOk4kHm0XxX6XvLOPFSpQVLa7NakSeY6_vimcT4PK4x2HLHXWmfBUfr4NDE';
+const isIOS=/iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const isStandalone=()=>window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+const pushSupported=()=>('serviceWorker' in navigator)&&('PushManager' in window)&&('Notification' in window);
+const u8=s=>{ const p='='.repeat((4-s.length%4)%4); const r=atob((s+p).replace(/-/g,'+').replace(/_/g,'/')); return Uint8Array.from(r,c=>c.charCodeAt(0)); };
+async function pushSave(sub){
+  const j=sub.toJSON(); const u=(await sb.auth.getUser()).data.user; if(!u) throw new Error('no user');
+  await q(sb.from('push_subs').upsert({auth_id:u.id,endpoint:j.endpoint,p256dh:j.keys.p256dh,auth:j.keys.auth},{onConflict:'endpoint'}));
+}
+async function pushEnable(){
+  try{
+    if(!pushSupported()) { toast(isIOS?'على آيفون: أضف التطبيق إلى الشاشة الرئيسية أولاً':'المتصفح لا يدعم الإشعارات'); return; }
+    const perm=await Notification.requestPermission();
+    if(perm!=='granted'){ toast('لم يُسمح بالإشعارات — فعّلها من إعدادات الجهاز'); render(); return; }
+    const reg=await navigator.serviceWorker.ready;
+    let sub=await reg.pushManager.getSubscription();
+    if(!sub) sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:u8(VAPID_PUB)});
+    await pushSave(sub); localStorage.setItem('saed_push_on','1'); toast('تم تفعيل الإشعارات ✓'); render();
+  }catch(e){ toast('تعذر تفعيل الإشعارات'); }
+}
+async function pushResync(){
+  try{
+    if(!pushSupported()||Notification.permission!=='granted'||!(S&&S.session&&S.session.role)) return;
+    const reg=await navigator.serviceWorker.ready; const sub=await reg.pushManager.getSubscription();
+    if(sub) await pushSave(sub);
+  }catch(e){}
+}
+function pushOn(){ return pushSupported()&&Notification.permission==='granted'&&localStorage.getItem('saed_push_on')==='1'; }
+function pushCard(lang){
+  const T={ar:{h:'الإشعارات',on:'الإشعارات مفعّلة على هذا الجهاز ✓',btn:'تفعيل الإشعارات',ios:'على آيفون: افتح التطبيق من Safari ← زر المشاركة ← «إضافة إلى الشاشة الرئيسية»، ثم افتحه من الأيقونة وفعّل الإشعارات.',no:'هذا المتصفح لا يدعم الإشعارات.',den:'الإشعارات محظورة — فعّلها من إعدادات الجهاز للتطبيق.'},
+           ur:{h:'اطلاعات (نوٹیفیکیشن)',on:'اس فون پر اطلاعات فعال ہیں ✓',btn:'اطلاعات فعال کریں',ios:'آئی فون پر: سفاری میں کھولیں ← شیئر بٹن ← «ہوم اسکرین میں شامل کریں»، پھر آئیکن سے کھول کر اطلاعات فعال کریں۔',no:'یہ براؤزر اطلاعات کو سپورٹ نہیں کرتا۔',den:'اطلاعات بند ہیں — فون کی سیٹنگز میں ایپ کے لیے آن کریں۔'}}[lang];
+  let b;
+  if(isIOS&&!isStandalone()) b='<p class="muted">'+T.ios+'</p>';
+  else if(!pushSupported()) b='<p class="muted">'+T.no+'</p>';
+  else if(Notification.permission==='denied') b='<p class="muted">'+T.den+'</p>';
+  else if(pushOn()) b='<p class="muted">'+T.on+'</p>';
+  else b='<div class="btnrow"><button class="btn" onclick="pushEnable()">'+T.btn+'</button></div>';
+  return '<div class="card"><h3>'+T.h+'</h3>'+b+'</div>';
+}
+window.pushEnable=pushEnable;
 const A={
   async logout(){
     stopTracking();
@@ -848,5 +892,5 @@ setInterval(async()=>{
   _pollBusy=false;
 },12000);
 
-boot();
+boot().then(()=>pushResync());
 if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{}); }
