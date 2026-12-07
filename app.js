@@ -513,19 +513,22 @@ function vMoney(){
 /* ---------- admin: settings ---------- */
 function vSettings(){
   const {start,end}=trackWindow();
+  const me=S.admins.find(a=>a.id===S.session.adminId)||{};
+  const iown=!!me.is_owner;
   let html=topbar('الإعدادات','');
   html+='<div class="wrap">';
   html+='<div class="card"><h3>حسابات الإدارة ('+S.admins.length+')</h3>'+
-    S.admins.map(a=>'<div class="mrow"><div><b>'+esc(a.name)+'</b> <span class="muted">'+esc(a.role)+'</span></div>'+
+    (S._newAdmin?'<div class="notice">حساب <b>'+esc(S._newAdmin.name)+'</b> جاهز — بريد الدخول: <span class="kbd" style="direction:ltr">'+esc(S._newAdmin.email)+'</span> وكلمة المرور التي اخترتها. أعطِه إياها الآن، لا يظهر البريد مرة أخرى.</div>':'')+
+    S.admins.map(a=>'<div class="mrow"><div><b>'+esc(a.name)+'</b> <span class="muted">'+esc(a.role)+(a.is_owner?' — المالك':'')+'</span></div>'+
       '<div class="btnrow" style="margin:0">'+
       (a.id===S.session.adminId?'<button class="btn sm sec" onclick="A.changeMyPass()">تغيير كلمة مروري</button>':'')+
-      (S.admins.length>1?'<button class="btn sm red" onclick="A.delAdmin(\''+a.id+'\')">حذف</button>':'')+'</div></div>').join('')+
+      (iown&&S.admins.length>1&&!a.is_owner?'<button class="btn sm red" onclick="A.delAdmin(\''+a.id+'\')">حذف</button>':'')+'</div></div>').join('')+
+    (iown?
     '<label>إضافة مدير جديد</label><input id="na_name" placeholder="الاسم">'+
-    '<div class="grid2" style="grid-template-columns:1fr 1fr"><div><label>الصفة</label><input id="na_role" placeholder="مثال: رب الأسرة"></div>'+
-    '<div><label>البريد الإلكتروني</label><input type="email" id="na_email" style="direction:ltr;text-align:left" placeholder="name@example.com"></div></div>'+
-    '<label>كلمة المرور</label><input type="password" id="na_pass" style="direction:ltr;text-align:left" placeholder="6 أحرف على الأقل">'+
+    '<label>كلمة المرور</label><input type="password" id="na_pass" style="direction:ltr;text-align:left" placeholder="6 أحرف على الأقل — اخترها وأخبره بها">'+
     '<div class="btnrow"><button class="btn" onclick="A.addAdmin()">إضافة المدير</button></div>'+
-    '<p class="muted">كل مدير يدخل ببريده وكلمة مروره ويرسل مهام للعمال.</p></div>';
+    '<p class="muted">يكتفي التطبيق بالاسم وكلمة المرور ويُنشئ بريد دخول تلقائياً يظهر لك بعد الإضافة. كل مدير يدخل ويرسل مهام للعمال.</p>'
+    :'<p class="muted">إضافة المديرين وحذفهم متاحة للمالك (ياسر) فقط.</p>')+'</div>';
   html+='<div class="card"><h3>العمال ('+S.workers.length+')</h3>'+
     (S._newWorker?'<div class="notice">رمز دخول <b>'+esc(S._newWorker.name)+'</b>: <span class="kbd" style="font-size:1.2rem">'+esc(S._newWorker.code)+'</span> — اكتبه له الآن، لا يظهر مرة أخرى.</div>':'')+
     S.workers.map(w=>'<div class="mrow"><div><b>'+esc(w.name)+'</b><br><span class="muted">'+esc(w.job)+' — راتب '+money(w.salary)+'</span></div>'+
@@ -750,17 +753,18 @@ const A={
   },
   delMoney(id){ if(!confirm('حذف القيد؟')) return; S.accounting=S.accounting.filter(m=>m.id!==id); save(); push(()=>delRow('accounting','id',id)); render(); },
   async addAdmin(){
-    const name=$('#na_name').value.trim(), email=$('#na_email').value.trim(), pass=$('#na_pass').value;
-    if(!name||!email||pass.length<6) return toast('أدخل الاسم والبريد وكلمة مرور من 6 أحرف على الأقل');
+    const name=$('#na_name').value.trim(), pass=$('#na_pass').value;
+    if(!name||pass.length<6) return toast('أدخل الاسم وكلمة مرور من 6 أحرف على الأقل');
+    const id=uid(), email='m-'+id+'@saed.app';
     try{
       const sb2=supabase.createClient(SUPA_URL,SUPA_KEY,{auth:{persistSession:false}});
       const d=await q(sb2.auth.signUp({email, password:pass}));
       if(!d.user) throw new Error('no user');
-      const row={id:uid(),name,role:$('#na_role').value.trim()||'مدير',auth_id:d.user.id};
+      const row={id,name,role:'مدير',auth_id:d.user.id,is_owner:false};
       try{ await sb2.auth.signOut(); }catch(e){}
       await q(sb.from('admins').insert(row));
-      S.admins.push(row); saveLocal(); render(); toast('أُضيف المدير ✓ يدخل ببريده وكلمة مروره');
-    }catch(e){ toast('تعذر إضافة المدير — ربما البريد مستخدم مسبقاً'); }
+      S.admins.push(row); S._newAdmin={name,email}; saveLocal(); render(); toast('أُضيف المدير ✓');
+    }catch(e){ toast('تعذر إضافة المدير — تأكد أن كلمة المرور 6 أحرف فأكثر'); }
   },
   delAdmin(id){ if(!confirm('حذف هذا المدير؟ (يبقى حساب دخوله محفوظاً لدى الخادم ويُحذف يدوياً من لوحة Supabase)')) return;
     S.admins=S.admins.filter(a=>a.id!==id); save(); push(()=>delRow('admins','id',id)); render(); },
