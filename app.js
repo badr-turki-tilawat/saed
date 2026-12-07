@@ -75,10 +75,10 @@ function fromMoneyRow(r){ return {id:r.id,workerId:r.worker_id,type:r.type,amoun
 const delRow=(table,col,val)=>api(table+'?'+col+'=eq.'+encodeURIComponent(val),{method:'DELETE'});
 
 function toTaskRow(t){ return {id:t.id,worker_id:t.workerId,title_ar:t.title_ar,title_ur:t.title_ur,
-  notes_ar:t.notes_ar,notes_ur:t.notes_ur,time:t.time,place:t.place,photos:t.photos,status:t.status,
+  notes_ar:t.notes_ar,notes_ur:t.notes_ur,time:t.time,place:t.place,gmaps:t.gmaps||null,photos:t.photos,status:t.status,
   proof:t.proof,created_at:t.createdAt,done_at:t.doneAt}; }
 function fromTaskRow(r){ return {id:r.id,workerId:r.worker_id,title_ar:r.title_ar,title_ur:r.title_ur,
-  notes_ar:r.notes_ar,notes_ur:r.notes_ur,time:r.time,place:r.place,photos:r.photos||[],status:r.status,
+  notes_ar:r.notes_ar,notes_ur:r.notes_ur,time:r.time,place:r.place,gmaps:r.gmaps||null,photos:r.photos||[],status:r.status,
   proof:r.proof,createdAt:r.created_at,doneAt:r.done_at}; }
 
 async function seedRemote(s){
@@ -334,6 +334,8 @@ function vTaskNew(){
   '<label>نص المهمة (بالعربية)</label><textarea id="f_title" placeholder="مثال: اذهب إلى المدرسة وأحضر الأطفال الساعة الثانية"></textarea>'+
   '<label>ملاحظات إضافية (اختياري)</label><textarea id="f_notes" placeholder="تفاصيل أخرى للعامل"></textarea>'+
   '<label>التاريخ والوقت</label><input type="datetime-local" id="f_time">'+
+  '<label>رابط خرائط Google (اختياري)</label><input id="f_gmaps" placeholder="الصق رابط أو مشاركة من خرائط Google" oninput="A.parseGmaps(this.value)" style="direction:ltr;text-align:right">'+
+  '<div id="gmaps_hint" class="muted" style="font-size:.8rem;min-height:18px"></div>'+
   '<label>الموقع على الخريطة (اختياري) — اضغط على الخريطة لتحديد المكان</label><div id="pickmap" class="mapbox"></div>'+
   '<div class="btnrow"><button class="btn sm sec" onclick="A.useMyLoc()">استخدام موقعي الحالي</button>'+
   '<input id="f_placelabel" style="flex:1" placeholder="اسم المكان (مثال: مدرسة الابتدائية)"></div>'+
@@ -344,7 +346,18 @@ function vTaskNew(){
   '</div></div>'+bottomnav(ADMIN_NAV,'tasks');
   return html;
 }
-let pickPoint=null, pickMap=null, pickMarker=null;
+let pickPoint=null, pickMap=null, pickMarker=null, pickedGmaps=null;
+function extractGmaps(text){
+  const m=(text||'').match(/https?:\/\/[^\s]*(google\.[a-z.]+\/maps|maps\.app\.goo\.gl|goo\.gl\/maps)[^\s]*/i);
+  return m?m[0]:null;
+}
+function coordsFromGmaps(url){
+  let m=url.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/); if(m) return {lat:+m[1],lng:+m[2]};
+  m=url.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/); if(m) return {lat:+m[1],lng:+m[2]};
+  m=url.match(/[?&](?:q|query|ll|destination)=(-?\d+\.\d+),(-?\d+\.\d+)/); if(m) return {lat:+m[1],lng:+m[2]};
+  m=url.match(/\/(-?\d+\.\d+),(-?\d+\.\d+)(?:\/|$)/); if(m) return {lat:+m[1],lng:+m[2]};
+  return null;
+}
 function taskNewMap(){
   const el=$('#pickmap'); if(!el||typeof L==='undefined') return;
   const m=makeMap(el,[26.3260,43.9750],12); pickMap=m; pickMarker=null;
@@ -367,6 +380,7 @@ function vTaskDetail(id){
     '<div class="meta"><span>👤 '+esc(w.name)+' ('+esc(w.job)+')</span><span>🕒 '+fmtDT(t.time)+'</span></div>'+
     (t.notes_ar?'<p style="margin-top:8px">📝 '+esc(t.notes_ar)+'</p>'+(t.notes_ur?'<div class="ur">'+esc(t.notes_ur)+'</div>':''):'')+
     (t.place?'<p style="margin-top:8px">📍 '+esc(t.place.label||'')+' ('+t.place.lat+', '+t.place.lng+') <a href="https://www.google.com/maps/dir/?api=1&destination='+t.place.lat+','+t.place.lng+'" target="_blank">الاتجاهات</a></p>':'')+
+    (t.gmaps?'<p style="margin-top:8px"><a class="btn sm sec" href="'+esc(t.gmaps)+'" target="_blank">🗺️ فتح في خرائط Google</a></p>':'')+
     (t.photos.length?'<div class="thumbs">'+t.photos.map(p=>'<img src="'+p+'" onclick="A.viewPhoto(this.src)">').join('')+'</div>':'')+
     (t.proof?'<p style="margin-top:10px;font-weight:700;color:var(--green-d)">صورة إثبات الإنجاز:</p><div class="thumbs"><img src="'+t.proof+'" onclick="A.viewPhoto(this.src)"></div>':'')+
     (t.doneAt?'<p class="muted" style="margin-top:6px">أُنجزت '+fmtDT(t.doneAt)+'</p>':'')+
@@ -499,7 +513,7 @@ function wTaskCard(t,ar){
     (sub?'<div class="ur" style="color:var(--muted);font-size:.85rem">'+esc(sub)+'</div>':'')+
     '<div class="meta"><span>🕒 '+fmtDTur(t.time)+'</span></div>'+
     (notes?'<p style="margin-top:6px">📝 '+esc(notes)+'</p>':'')+
-    (t.place?'<div class="btnrow"><a class="btn sm sec" target="_blank" href="https://www.google.com/maps/dir/?api=1&destination='+t.place.lat+','+t.place.lng+'">📍 '+UR.openMap+(t.place.label?' — '+esc(t.place.label):'')+'</a></div>':'')+
+    ((t.gmaps||t.place)?'<div class="btnrow"><a class="btn sm sec" target="_blank" href="'+(t.gmaps?esc(t.gmaps):('https://www.google.com/maps/dir/?api=1&destination='+t.place.lat+','+t.place.lng))+'">📍 '+UR.openMap+(t.place&&t.place.label?' — '+esc(t.place.label):'')+'</a></div>':'')+
     (t.photos.length?'<p class="muted" style="margin-top:8px">'+UR.placePhoto+':</p><div class="thumbs">'+t.photos.map(p=>'<img src="'+p+'" onclick="A.viewPhoto(this.src)">').join('')+'</div>':'');
   if(t.status==='new') html+='<div class="btnrow"><button class="btn big" onclick="A.accept(\''+t.id+'\')">'+UR.accept+'</button></div>';
   else if(t.status==='accepted') html+='<div class="btnrow"><button class="btn big amber" onclick="A.askProof(\''+t.id+'\')">'+UR.donePhoto+'</button>'+
@@ -548,6 +562,19 @@ const A={
       toast('تم تحديد موقعك الحالي');
     }, e=>toast('تعذر: '+e.message));
   },
+  parseGmaps(val){
+    pickedGmaps=extractGmaps(val);
+    const hint=$('#gmaps_hint');
+    if(!pickedGmaps){ if(hint) hint.textContent=val.trim()?'لم يُعثر على رابط خرائط Google في النص':''; return; }
+    const c=coordsFromGmaps(pickedGmaps);
+    if(c){
+      setPick(c.lat,c.lng);
+      if(pickMap) pickMap.setView([c.lat,c.lng],15);
+      if(hint) hint.textContent='✓ استُخرج الموقع من الرابط ووُضعت الدبوسة على الخريطة';
+    } else if(hint){
+      hint.textContent='✓ سيُحفظ الرابط زراً للعامل. رابط مختصر — لا يمكن استخراج الإحداثيات منه في المتصفح، حدّد النقطة على الخريطة إن رغبت';
+    }
+  },
   async addPhotos(input){
     for(const f of input.files){ try{ pendingPhotos.push(await fileToThumb(f)); }catch(e){} }
     const bar=$('#photobar'); if(bar) bar.innerHTML=pendingPhotos.map(p=>'<img src="'+p+'">').join('');
@@ -562,9 +589,9 @@ const A={
     const label=$('#f_placelabel').value.trim();
     const t={id:uid(),workerId:$('#f_worker').value,title_ar:title,title_ur:tur,notes_ar:notes,notes_ur:nur,
       time:$('#f_time').value?new Date($('#f_time').value).toISOString():new Date().toISOString(),
-      place:pickPoint?{...pickPoint,label}:null,photos:[...pendingPhotos],status:'new',proof:null,
+      place:pickPoint?{...pickPoint,label}:null,gmaps:pickedGmaps||null,photos:[...pendingPhotos],status:'new',proof:null,
       createdAt:new Date().toISOString(),doneAt:null};
-    S.tasks.push(t); pendingPhotos=[]; pickPoint=null; pickMarker=null; save();
+    S.tasks.push(t); pendingPhotos=[]; pickPoint=null; pickMarker=null; pickedGmaps=null; save();
     push(()=>upsertRow('tasks',toTaskRow(t)));
     toast(tur?'أُرسلت المهمة مترجمة ✓':'أُرسلت بالعربية (تعذرت الترجمة الآن)');
     location.hash='#/admin/task/'+t.id;
