@@ -1,5 +1,5 @@
 'use strict';
-/* ===== ساعد — Saed: driver & domestic worker management (v1 demo) ===== */
+/* ===== ساعد — Saed: driver & domestic worker management (v9: real auth + RLS + storage photos) ===== */
 const LS_KEY = 'saed_state_v1';
 const GREEN = '#0e7a4f';
 
@@ -10,93 +10,66 @@ const UR = {
   accepted:'قبول شدہ', done:'مکمل', fresh:'نیا', placePhoto:'جگہ کی تصویر', notes:'نوٹ',
   locShare:'لوکیشن شیئرنگ', locOn:'چالو ہے — آپ کی لوکیشن مینیجر کو بھیج رہی ہے',
   locOff:'بند ہے', proof:'ثبوت کی تصویر', sent:'بھیج دیا گیا', choose:'اپنا نام چنیں',
-  back:'واپس', tasksDone:'مکمل کام', arabic:'العربية', callManager:'مینیجر کو کال کریں'
+  back:'واپس', tasksDone:'مکمل کام', arabic:'العربية', callManager:'مینیجر کو کال کریں',
+  wrongCode:'غلط کوڈ', codePH:'الرمز — کوڈ', enter:'دخول'
 };
 
-/* ---------- state ---------- */
-function seed(){
-  const now = Date.now();
-  return {
-    admins:[
-      {id:'a1', name:'ياسر', role:'الكفيل', pin:'1234'},
-      {id:'a2', name:'أم عبدالله', role:'ربّة المنزل', pin:'0000'}
-    ],
-    workers:[
-      {id:'w1', name:'محمد إقبال', job:'سائق خاص', phone:'', salary:1500, lang:'ur'},
-      {id:'w2', name:'رانو بيبي', job:'عاملة منزلية', phone:'', salary:1200, lang:'ur'}
-    ],
-    tasks:[
-      {id:'t1', workerId:'w1', title_ar:'الذهاب إلى السوق وشراء الخضار والفواكه', title_ur:'بازار جا کر سبزیاں اور پھل خریدیں',
-       notes_ar:'الشراء من سوق الخضار الكبير فقط', notes_ur:'صرف بڑے سبزی مارکیٹ سے خریداری کریں',
-       time: new Date(now+3*3600e3).toISOString(), place:{lat:26.3330,lng:43.9740,label:'سوق الخضار، بريدة'},
-       photos:[], status:'accepted', proof:null, createdAt:new Date(now-2*3600e3).toISOString(), doneAt:null},
-      {id:'t2', workerId:'w1', title_ar:'أخذ السيارة إلى المغسلة ثم التزود بالوقود', title_ur:'گاڑی کار واش لے جائیں پھر پیٹرول بھروائیں',
-       notes_ar:'', notes_ur:'', time:new Date(now+26*3600e3).toISOString(),
-       place:{lat:26.3420,lng:43.9650,label:'مغسلة السيارات'}, photos:[], status:'new', proof:null,
-       createdAt:new Date(now-1*3600e3).toISOString(), doneAt:null},
-      {id:'t3', workerId:'w2', title_ar:'تنظيف المجلس والمطبخ قبل وصول الضيوف', title_ur:'مہمانوں کے آنے سے پہلے بیٹھک اور باورچی خانہ صاف کریں',
-       notes_ar:'الضيوف يصلون الساعة الثامنة مساء', notes_ur:'مہمان رات 8 بجے پہنچیں گے', time:new Date(now+5*3600e3).toISOString(),
-       place:null, photos:[], status:'new', proof:null, createdAt:new Date(now-30*60e3).toISOString(), doneAt:null}
-    ],
-    accounting:[
-      {id:'m1', workerId:'w1', type:'salary', amount:1500, cat:'راتب', note:'راتب شهر ذي القعدة', date:new Date(now-5*864e5).toISOString().slice(0,10)},
-      {id:'m2', workerId:'w1', type:'expense', amount:120, cat:'وقود', note:'تعبئة بنزين', date:new Date(now-2*864e5).toISOString().slice(0,10)},
-      {id:'m3', workerId:'w1', type:'car', amount:800, cat:'قسط سيارة', note:'القسط الشهري للسيارة', date:new Date(now-3*864e5).toISOString().slice(0,10)},
-      {id:'m4', workerId:'w1', type:'expense', amount:250, cat:'صيانة', note:'تغيير زيت وفلتر', date:new Date(now-1*864e5).toISOString().slice(0,10)}
-    ],
-    tracks:{ w1:[
-      {t:now-150*60e3,lat:26.3260,lng:43.9750},{t:now-120*60e3,lat:26.3290,lng:43.9710},
-      {t:now-90*60e3,lat:26.3330,lng:43.9740},{t:now-60*60e3,lat:26.3380,lng:43.9680},
-      {t:now-35*60e3,lat:26.3420,lng:43.9650},{t:now-10*60e3,lat:26.3355,lng:43.9700}
-    ], w2:[] },
-    tcache:{},
-    session:{role:null, adminId:null, workerId:null},
-    workerLang:'ur'
-  };
-}
-/* ---------- Supabase sync layer (free tier) ---------- */
+/* ---------- Supabase (free tier) ---------- */
 const SUPA_URL='https://pcsywxaswpajhweshiyk.supabase.co';
 const SUPA_KEY='sb_publishable_o-fREHJ5FYlnSKoPDriWVw__En17bBa';
 const LS_SES = LS_KEY+'_session';
 let S=null, ONLINE=true;
+const sb = supabase.createClient(SUPA_URL, SUPA_KEY, {
+  auth:{ storage:window.sessionStorage, persistSession:true, autoRefreshToken:true, storageKey:'saed-auth' }
+});
 
-async function api(path,opts){
-  opts=opts||{};
-  const r=await fetch(SUPA_URL+'/rest/v1/'+path,{method:opts.method||'GET',
-    headers:{apikey:SUPA_KEY,Authorization:'Bearer '+SUPA_KEY,'Content-Type':'application/json',Prefer:opts.prefer||'return=minimal'},
-    body:opts.body?JSON.stringify(opts.body):undefined});
-  if(!r.ok) throw new Error('api '+r.status);
-  if(r.status===204) return null;
-  const t=await r.text(); return t?JSON.parse(t):null;
-}
-const upsertRow=(table,row)=>api(table,{method:'POST',body:row,prefer:'resolution=merge-duplicates,return=minimal'});
+async function q(p){ const r=await p; if(r&&r.error) throw r.error; return (r&&r.data!==undefined)?r.data:r; }
+const upsertRow=(table,row)=>q(sb.from(table).upsert(row));
+const updateRow=(table,id,patch)=>q(sb.from(table).update(patch).eq('id',id));
+const delRow=(table,col,val)=>q(sb.from(table).delete().eq(col,val));
+
 function toMoneyRow(m){ return {id:m.id,worker_id:m.workerId,type:m.type,amount:m.amount,cat:m.cat,note:m.note,date:m.date}; }
 function fromMoneyRow(r){ return {id:r.id,workerId:r.worker_id,type:r.type,amount:r.amount,cat:r.cat,note:r.note,date:r.date}; }
-const delRow=(table,col,val)=>api(table+'?'+col+'=eq.'+encodeURIComponent(val),{method:'DELETE'});
-
 function toTaskRow(t){ return {id:t.id,worker_id:t.workerId,title_ar:t.title_ar,title_ur:t.title_ur,
   notes_ar:t.notes_ar,notes_ur:t.notes_ur,time:t.time,place:t.place,gmaps:t.gmaps||null,photos:t.photos,status:t.status,
   proof:t.proof,created_at:t.createdAt,done_at:t.doneAt}; }
 function fromTaskRow(r){ return {id:r.id,workerId:r.worker_id,title_ar:r.title_ar,title_ur:r.title_ur,
   notes_ar:r.notes_ar,notes_ur:r.notes_ur,time:r.time,place:r.place,gmaps:r.gmaps||null,photos:r.photos||[],status:r.status,
   proof:r.proof,createdAt:r.created_at,doneAt:r.done_at}; }
+const DEF_HOURS={track_start:'06:00',track_end:'22:00'};
 
-async function seedRemote(s){
-  for(const a of s.admins) await upsertRow('admins',a);
-  for(const w of s.workers) await upsertRow('workers',w);
-  for(const t of s.tasks) await upsertRow('tasks',toTaskRow(t));
-  for(const m of s.accounting) await upsertRow('accounting',toMoneyRow(m));
-  for(const wid of Object.keys(s.tracks)) await upsertRow('tracks',{worker_id:wid,points:s.tracks[wid],updated_at:new Date().toISOString()});
-}
 async function loadAll(){
-  const res=await Promise.all([api('admins?select=*'),api('workers?select=*'),api('tasks?select=*'),api('accounting?select=*'),api('tracks?select=*')]);
-  const admins=res[0],workers=res[1],tasks=res[2],accounting=res[3].map(fromMoneyRow),tracks=res[4];
-  if(!admins.length && !workers.length){ const s=seed(); await seedRemote(s); return s; }
-  const tr={}; tracks.forEach(r=>{tr[r.worker_id]=r.points||[];});
-  return {admins:admins,workers:workers,tasks:tasks.map(fromTaskRow),accounting:accounting,tracks:tr,
-    tcache:(S?S.tcache:{}),session:(S?S.session:{role:null,adminId:null,workerId:null}),workerLang:(S?S.workerLang:'ur')};
+  const keep={tcache:(S?S.tcache:{}),session:(S?S.session:{role:null,adminId:null,workerId:null}),workerLang:(S?S.workerLang:'ur')};
+  const role=keep.session.role;
+  if(role==='worker'){
+    const wid=keep.session.workerId;
+    const r=await Promise.all([
+      q(sb.from('tasks').select('*').eq('worker_id',wid)),
+      q(sb.from('tracks').select('*').eq('worker_id',wid)),
+      q(sb.from('workers').select('*').eq('id',wid)),
+      q(sb.from('settings').select('*').eq('id',1)).catch(()=>null)
+    ]);
+    const tr={}; (r[1]||[]).forEach(x=>{tr[x.worker_id]=x.points||[];});
+    const st=r[3]&&r[3][0]?r[3][0]:DEF_HOURS;
+    return {admins:[],workers:r[2]||[],tasks:(r[0]||[]).map(fromTaskRow),accounting:[],tracks:tr,settings:st,
+      workersPub:(S&&S.workersPub)||[],...keep};
+  }
+  if(role==='admin'){
+    const r=await Promise.all([
+      q(sb.from('admins').select('*')), q(sb.from('workers').select('*')), q(sb.from('tasks').select('*')),
+      q(sb.from('accounting').select('*')), q(sb.from('tracks').select('*')),
+      q(sb.from('settings').select('*').eq('id',1)).catch(()=>null)
+    ]);
+    const tr={}; (r[4]||[]).forEach(x=>{tr[x.worker_id]=x.points||[];});
+    const st=r[5]&&r[5][0]?r[5][0]:DEF_HOURS;
+    return {admins:r[0]||[],workers:r[1]||[],tasks:(r[2]||[]).map(fromTaskRow),accounting:(r[3]||[]).map(fromMoneyRow),
+      tracks:tr,settings:st,workersPub:(S&&S.workersPub)||[],...keep};
+  }
+  const pub=await q(sb.from('workers_public').select('*')).catch(()=>[]);
+  return {admins:[],workers:[],tasks:[],accounting:[],tracks:{},settings:DEF_HOURS,workersPub:pub||[],...keep};
 }
-function saveLocal(){ try{ localStorage.setItem(LS_KEY, JSON.stringify(S)); }catch(e){ toast('مساحة التخزين ممتلئة — احذف بعض الصور'); } }
+async function refresh(){ S=await loadAll(); saveLocal(); }
+function saveLocal(){ try{ localStorage.setItem(LS_KEY, JSON.stringify(S)); }catch(e){ toast('مساحة التخزين ممتلئة'); } }
 function saveSession(){ try{ sessionStorage.setItem(LS_SES, JSON.stringify(S.session)); }catch(e){} }
 function save(){ saveLocal(); saveSession(); }
 function push(fn){ fn().then(()=>{ONLINE=true;}).catch(e=>{ ONLINE=false; toast('تعذر الحفظ في الخادم — سيعاد المحاولة'); }); }
@@ -133,17 +106,45 @@ async function translateArUr(text){
   }catch(e){ return ''; }
 }
 
-/* ---------- photo compress ---------- */
-function fileToThumb(file){ return new Promise((res,rej)=>{
+/* ---------- photos: compress + Supabase Storage (private bucket, signed links) ---------- */
+function fileToPhoto(file){ return new Promise((res,rej)=>{
   const rd=new FileReader();
   rd.onload=()=>{ const img=new Image();
     img.onload=()=>{ const max=880; let {width:w,height:h}=img;
       const sc=Math.min(1, max/Math.max(w,h)); w=Math.round(w*sc); h=Math.round(h*sc);
       const cv=document.createElement('canvas'); cv.width=w; cv.height=h;
       cv.getContext('2d').drawImage(img,0,0,w,h);
-      res(cv.toDataURL('image/jpeg',0.62)); };
+      const preview=cv.toDataURL('image/jpeg',0.62);
+      cv.toBlob(b=> b?res({blob:b,preview}):rej(new Error('blob')), 'image/jpeg',0.62); };
     img.onerror=rej; img.src=rd.result; };
   rd.onerror=rej; rd.readAsDataURL(file); });
+}
+async function uploadPhoto(taskId, name, blob){
+  const path=taskId+'/'+name;
+  await q(sb.storage.from('task-photos').upload(path, blob, {contentType:'image/jpeg', upsert:true}));
+  return path;
+}
+const _signed={};
+function imgTag(p){
+  if(!p) return '';
+  if(String(p).startsWith('data:')) return '<img src="'+p+'" onclick="A.viewPhoto(this.src)">';
+  const c=_signed[p];
+  if(c&&c.exp>Date.now()) return '<img src="'+c.url+'" onclick="A.viewPhoto(this.src)">';
+  return '<img data-p="'+esc(p)+'" onclick="A.viewPhoto(this.src)" alt="…" style="background:#e5e7eb;min-height:56px">';
+}
+async function hydratePhotos(){
+  const els=[...document.querySelectorAll('img[data-p]')];
+  for(const el of els){
+    const p=el.getAttribute('data-p');
+    try{
+      let c=_signed[p];
+      if(!c||c.exp<Date.now()){
+        const d=await q(sb.storage.from('task-photos').createSignedUrl(p,3600));
+        c=_signed[p]={url:d.signedUrl,exp:Date.now()+3500e3};
+      }
+      el.src=c.url; el.removeAttribute('data-p'); el.style.background=''; el.style.minHeight='';
+    }catch(e){ /* leave placeholder */ }
+  }
 }
 function viewPhoto(src){ const m=document.createElement('div'); m.className='modal';
   m.innerHTML='<img src="'+src+'">'; m.onclick=()=>m.remove(); document.body.appendChild(m); }
@@ -162,12 +163,26 @@ function markerAt(m,lat,lng,label,color){
   return mk;
 }
 
-/* ---------- location tracking (worker side, app must be open) ---------- */
+/* ---------- location tracking (worker side, app must be open, work hours only, 24h retention) ---------- */
 let watchId=null;
+function trackWindow(){ const s=(S&&S.settings)||DEF_HOURS; return {start:s.track_start||'06:00', end:s.track_end||'22:00'}; }
+function inWorkHours(d){
+  const {start,end}=trackWindow(); d=d||new Date();
+  const cur=('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
+  if(start<=end) return cur>=start && cur<end;
+  return cur>=start || cur<end;
+}
+function pruneTracks(wid){
+  const cut=Date.now()-24*3600e3;
+  const arr=(S.tracks[wid]||[]).filter(p=>p.t>cut);
+  S.tracks[wid]=arr; return arr;
+}
 function setTracking(on){
   if(on && 'geolocation' in navigator){
+    if(!inWorkHours()){ stopTracking(); toast('مشاركة الموقع تعمل فقط خلال ساعات العمل ('+trackWindow().start+'–'+trackWindow().end+')'); return; }
     if(watchId!=null) return;
     watchId=navigator.geolocation.watchPosition(pos=>{
+      if(!inWorkHours()){ stopTracking(); toast('توقفت المشاركة — خارج ساعات العمل'); render(); return; }
       const wid=S.session.workerId; if(!wid) return;
       const arr=S.tracks[wid]=S.tracks[wid]||[];
       const p={t:Date.now(),lat:+pos.coords.latitude.toFixed(6),lng:+pos.coords.longitude.toFixed(6)};
@@ -183,7 +198,8 @@ const _trackTimer={};
 function trackSync(wid){
   if(_trackTimer[wid]) return;
   _trackTimer[wid]=setTimeout(()=>{ _trackTimer[wid]=null;
-    push(()=>upsertRow('tracks',{worker_id:wid,points:S.tracks[wid]||[],updated_at:new Date().toISOString()}));
+    const pts=pruneTracks(wid); saveLocal();
+    push(()=>upsertRow('tracks',{worker_id:wid,points:pts,updated_at:new Date().toISOString()}));
   },8000);
 }
 
@@ -221,21 +237,21 @@ function render(){
     if(h==='#/admin'){ app.innerHTML=vDash(); dashMap(); }
     else if(h==='#/admin/tasks'){ app.innerHTML=vTasks(); }
     else if(h==='#/admin/tasks/new'){ app.innerHTML=vTaskNew(); taskNewMap(); }
-    else if(h.startsWith('#/admin/task/')){ app.innerHTML=vTaskDetail(h.split('/')[3]); taskDetailMap(); }
+    else if(h.startsWith('#/admin/task/')){ app.innerHTML=vTaskDetail(h.split('/')[3]); }
     else if(h==='#/admin/track'){ app.innerHTML=vTrack(); trackMap(); }
     else if(h==='#/admin/money'){ app.innerHTML=vMoney(); }
     else if(h==='#/admin/settings'){ app.innerHTML=vSettings(); }
     else app.innerHTML=vDash();
-    return;
+    hydratePhotos(); return;
   }
   if(h==='#/worker/login'){ app.innerHTML=vWorkerLogin(); return; }
   if(h.startsWith('#/worker')){
     if(S.session.role!=='worker'){ location.hash='#/worker/login'; return; }
-    if(localStorage.getItem(LS_KEY+'_trackon')==='1') setTracking(true);
+    if(localStorage.getItem(LS_KEY+'_trackon')==='1' && inWorkHours()) setTracking(true);
     if(h==='#/worker'){ app.innerHTML=vWorkerTasks(); }
     else if(h==='#/worker/location'){ app.innerHTML=vWorkerLoc(); }
     else app.innerHTML=vWorkerTasks();
-    return;
+    hydratePhotos(); return;
   }
   app.innerHTML=vHome();
 }
@@ -247,27 +263,28 @@ function vHome(){
   '<div class="rolepick">'+
   '<div class="rolecard" onclick="location.hash=\'#/admin/login\'"><div class="ic">🧭</div><div class="nm">لوحة الإدارة</div><div class="ds">إرسال المهام، تتبع الموقع، المحاسبة</div></div>'+
   '<div class="rolecard" onclick="location.hash=\'#/worker/login\'"><div class="ic">🧑‍✈️</div><div class="nm">تطبيق العامل</div><div class="ds">استلام المهام وتنفيذها — ورکر کا ایپ</div></div>'+
-  '</div><p class="muted" style="text-align:center;margin-top:18px">نسخة أولى تجريبية — البيانات متزامنة سحابياً بين الأجهزة</p></div>';
+  '</div><p class="muted" style="text-align:center;margin-top:18px">بياناتكم محمية: دخول آمن لكل مدير وعامل، ولا يرى أحد إلا ما يخصه</p></div>';
 }
 function vAdminLogin(){
   return '<div class="wrap"><div class="brandbox" style="margin-top:30px"><h1 style="font-size:1.4rem">دخول الإدارة</h1>'+
-  '<p>اختر حسابك وأدخل الرقم السري</p></div>'+
-  '<div class="pinlist">'+S.admins.map(a=>
-    '<div class="pitem" onclick="A.pickAdmin(\''+a.id+'\')"><div class="av">'+esc(a.name[0])+'</div>'+
-    '<div class="pn">'+esc(a.name)+'</div><div class="pr">'+esc(a.role)+'</div></div>'+
-    '<div id="pinrow_'+a.id+'" style="display:none;margin:-4px 0 10px"><div style="display:flex;gap:8px">'+
-    '<input type="password" inputmode="numeric" id="pin_'+a.id+'" placeholder="الرقم السري" style="flex:1" onkeydown="if(event.key===\'Enter\')A.tryPin(\''+a.id+'\')">'+
-    '<button class="btn sm" onclick="A.tryPin(\''+a.id+'\')">دخول</button></div></div>').join('')+
-  '</div><div class="notice">نسخة تجريبية: الأرقام السرية الحالية '+
-  S.admins.map(a=>esc(a.name)+' <span class="kbd">'+esc(a.pin)+'</span>').join('، ')+'</div>'+
-  '<a class="btn sec" href="#/">رجوع</a></div>';
+  '<p>للمديرين — بالبريد الإلكتروني وكلمة المرور</p></div>'+
+  '<div class="card">'+
+  '<label>البريد الإلكتروني</label><input type="email" id="a_email" autocomplete="username" style="direction:ltr;text-align:left" placeholder="name@example.com">'+
+  '<label>كلمة المرور</label><input type="password" id="a_pass" autocomplete="current-password" style="direction:ltr;text-align:left" onkeydown="if(event.key===\'Enter\')A.tryAdminLogin()">'+
+  '<div style="height:10px"></div><button class="btn big" id="a_loginbtn" onclick="A.tryAdminLogin()">دخول</button>'+
+  '</div><a class="btn sec" href="#/">رجوع</a></div>';
 }
 function vWorkerLogin(){
+  const list=S.workersPub||[];
   return '<div class="wrap"><div class="brandbox" style="margin-top:30px"><h1 style="font-size:1.4rem">'+UR.choose+'</h1></div>'+
-  '<div class="pinlist">'+S.workers.map(w=>
-    '<div class="pitem" onclick="A.pickWorker(\''+w.id+'\')"><div class="av">'+esc(w.name[0])+'</div>'+
-    '<div class="pn">'+esc(w.name)+'</div><div class="pr">'+esc(w.job)+'</div></div>').join('')+
-  '</div><a class="btn sec" href="#/">'+UR.back+'</a></div>';
+  (list.length? '<div class="pinlist">'+list.map(w=>
+    '<div class="pitem" onclick="A.pickWorker(\''+w.id+'\')"><div class="av">'+esc((w.name||'؟')[0])+'</div>'+
+    '<div class="pn">'+esc(w.name)+'</div><div class="pr">'+esc(w.job||'')+'</div></div>'+
+    '<div id="wrow_'+w.id+'" style="display:none;margin:-4px 0 10px"><div style="display:flex;gap:8px">'+
+    '<input type="password" inputmode="numeric" id="wcode_'+w.id+'" placeholder="'+UR.codePH+'" style="flex:1" onkeydown="if(event.key===\'Enter\')A.tryWorkerCode(\''+w.id+'\')">'+
+    '<button class="btn sm" onclick="A.tryWorkerCode(\''+w.id+'\')">'+UR.enter+'</button></div></div>').join('')+'</div>'
+   : '<p class="muted" style="text-align:center">…</p>')+
+  '<a class="btn sec" href="#/">'+UR.back+'</a></div>';
 }
 
 /* ---------- admin: dashboard ---------- */
@@ -368,7 +385,6 @@ function setPick(lat,lng){
   if(pickMarker) pickMarker.remove();
   if(pickMap) pickMarker=markerAt(pickMap,pickPoint.lat,pickPoint.lng,'مكان المهمة').openPopup();
 }
-function taskDetailMap(){}
 
 function vTaskDetail(id){
   const t=S.tasks.find(x=>x.id===id); if(!t) return topbar('مهمة','')+'<div class="wrap"><p>غير موجودة</p></div>';
@@ -381,8 +397,8 @@ function vTaskDetail(id){
     (t.notes_ar?'<p style="margin-top:8px">📝 '+esc(t.notes_ar)+'</p>'+(t.notes_ur?'<div class="ur">'+esc(t.notes_ur)+'</div>':''):'')+
     (t.place?'<p style="margin-top:8px">📍 '+esc(t.place.label||'')+' ('+t.place.lat+', '+t.place.lng+') <a href="https://www.google.com/maps/dir/?api=1&destination='+t.place.lat+','+t.place.lng+'" target="_blank">الاتجاهات</a></p>':'')+
     (t.gmaps?'<p style="margin-top:8px"><a class="btn sm sec" href="'+esc(t.gmaps)+'" target="_blank">🗺️ فتح في خرائط Google</a></p>':'')+
-    (t.photos.length?'<div class="thumbs">'+t.photos.map(p=>'<img src="'+p+'" onclick="A.viewPhoto(this.src)">').join('')+'</div>':'')+
-    (t.proof?'<p style="margin-top:10px;font-weight:700;color:var(--green-d)">صورة إثبات الإنجاز:</p><div class="thumbs"><img src="'+t.proof+'" onclick="A.viewPhoto(this.src)"></div>':'')+
+    (t.photos.length?'<div class="thumbs">'+t.photos.map(imgTag).join('')+'</div>':'')+
+    (t.proof?'<p style="margin-top:10px;font-weight:700;color:var(--green-d)">صورة إثبات الإنجاز:</p><div class="thumbs">'+imgTag(t.proof)+'</div>':'')+
     (t.doneAt?'<p class="muted" style="margin-top:6px">أُنجزت '+fmtDT(t.doneAt)+'</p>':'')+
     '<div class="btnrow"><button class="btn sm red" onclick="A.delTask(\''+t.id+'\')">حذف المهمة</button>'+
     '<a class="btn sm sec" href="#/admin/tasks">رجوع</a></div>'+
@@ -392,10 +408,11 @@ function vTaskDetail(id){
 
 /* ---------- admin: tracking ---------- */
 function vTrack(){
+  const {start,end}=trackWindow();
   let html=topbar('تتبع المواقع','');
   html+='<div class="wrap">';
-  html+='<div class="notice">التتبع مستمر طالما تطبيق العامل مفتوح ومشاركة الموقع مفعّلة من جهازه.</div>';
-  html+='<div class="card"><h3>خريطة التتبع (اليوم)</h3><div id="trackmap" class="mapbox tall"></div></div>';
+  html+='<div class="notice">التتبع يعمل فقط خلال ساعات العمل ('+start+'–'+end+') وطالما تطبيق العامل مفتوح. تُحذف النقاط الأقدم من 24 ساعة تلقائياً.</div>';
+  html+='<div class="card"><h3>خريطة التتبع (آخر 24 ساعة)</h3><div id="trackmap" class="mapbox tall"></div></div>';
   S.workers.forEach(w=>{
     const a=S.tracks[w.id]||[];
     html+='<div class="card"><h3>'+esc(w.name)+'</h3>'+
@@ -456,26 +473,35 @@ function vMoney(){
 
 /* ---------- admin: settings ---------- */
 function vSettings(){
+  const {start,end}=trackWindow();
   let html=topbar('الإعدادات','');
   html+='<div class="wrap">';
   html+='<div class="card"><h3>حسابات الإدارة ('+S.admins.length+')</h3>'+
     S.admins.map(a=>'<div class="mrow"><div><b>'+esc(a.name)+'</b> <span class="muted">'+esc(a.role)+'</span></div>'+
-      '<div class="btnrow" style="margin:0"><button class="btn sm sec" onclick="A.changePin(\''+a.id+'\')">تغيير الرقم</button>'+
+      '<div class="btnrow" style="margin:0">'+
+      (a.id===S.session.adminId?'<button class="btn sm sec" onclick="A.changeMyPass()">تغيير كلمة مروري</button>':'')+
       (S.admins.length>1?'<button class="btn sm red" onclick="A.delAdmin(\''+a.id+'\')">حذف</button>':'')+'</div></div>').join('')+
     '<label>إضافة مدير جديد</label><input id="na_name" placeholder="الاسم">'+
     '<div class="grid2" style="grid-template-columns:1fr 1fr"><div><label>الصفة</label><input id="na_role" placeholder="مثال: رب الأسرة"></div>'+
-    '<div><label>الرقم السري</label><input id="na_pin" placeholder="4 أرقام"></div></div>'+
+    '<div><label>البريد الإلكتروني</label><input type="email" id="na_email" style="direction:ltr;text-align:left" placeholder="name@example.com"></div></div>'+
+    '<label>كلمة المرور</label><input type="password" id="na_pass" style="direction:ltr;text-align:left" placeholder="6 أحرف على الأقل">'+
     '<div class="btnrow"><button class="btn" onclick="A.addAdmin()">إضافة المدير</button></div>'+
-    '<p class="muted">كل مدير يدخل برقمه السري ويرسل مهام للعمال.</p></div>';
+    '<p class="muted">كل مدير يدخل ببريده وكلمة مروره ويرسل مهام للعمال.</p></div>';
   html+='<div class="card"><h3>العمال ('+S.workers.length+')</h3>'+
+    (S._newWorker?'<div class="notice">رمز دخول <b>'+esc(S._newWorker.name)+'</b>: <span class="kbd" style="font-size:1.2rem">'+esc(S._newWorker.code)+'</span> — اكتبه له الآن، لا يظهر مرة أخرى.</div>':'')+
     S.workers.map(w=>'<div class="mrow"><div><b>'+esc(w.name)+'</b><br><span class="muted">'+esc(w.job)+' — راتب '+money(w.salary)+'</span></div>'+
       (S.workers.length>1?'<button class="btn sm red" onclick="A.delWorker(\''+w.id+'\')">حذف</button>':'')+'</div>').join('')+
     '<label>إضافة عامل</label><input id="nw_name" placeholder="الاسم">'+
     '<div class="grid2" style="grid-template-columns:1fr 1fr"><div><label>المهنة</label><input id="nw_job" placeholder="سائق / عاملة منزلية"></div>'+
     '<div><label>الراتب الشهري (ر.س)</label><input type="number" id="nw_salary" min="0"></div></div>'+
-    '<div class="btnrow"><button class="btn" onclick="A.addWorker()">إضافة العامل</button></div></div>';
-  html+='<div class="card"><h3>البيانات</h3><p class="muted">كل البيانات محفوظة ومتزامنة سحابياً بين أجهزة المديرين والعمال (نسخة تجريبية أولى).</p>'+
-    '<div class="btnrow"><button class="btn red" onclick="A.resetAll()">إعادة تعيين كل البيانات</button></div></div>';
+    '<div class="btnrow"><button class="btn" onclick="A.addWorker()">إضافة العامل</button></div>'+
+    '<p class="muted">يُنشأ للعامل رمز دخول من 6 أرقام يدخل به من تطبيقه.</p></div>';
+  html+='<div class="card"><h3>ساعات العمل والتتبع</h3>'+
+    '<p class="muted">لا تُسجل مواقع العامل إلا داخل هذه الفترة، وتُحذف النقاط الأقدم من 24 ساعة تلقائياً.</p>'+
+    '<div class="grid2" style="grid-template-columns:1fr 1fr"><div><label>من</label><input type="time" id="h_start" value="'+esc(start)+'"></div>'+
+    '<div><label>إلى</label><input type="time" id="h_end" value="'+esc(end)+'"></div></div>'+
+    '<div class="btnrow"><button class="btn" onclick="A.saveHours()">حفظ الساعات</button></div></div>';
+  html+='<div class="card"><h3>البيانات</h3><p class="muted">كل البيانات محفوظة ومتزامنة سحابياً ومحمية بصلاحيات: المدير يرى كل شيء، والعامل يرى مهامه ومواقعه فقط، والمحاسبة للمديرين فقط.</p></div>';
   html+='</div>'+bottomnav(ADMIN_NAV,'set');
   return html;
 }
@@ -514,16 +540,17 @@ function wTaskCard(t,ar){
     '<div class="meta"><span>🕒 '+fmtDTur(t.time)+'</span></div>'+
     (notes?'<p style="margin-top:6px">📝 '+esc(notes)+'</p>':'')+
     ((t.gmaps||t.place)?'<div class="btnrow"><a class="btn sm sec" target="_blank" href="'+(t.gmaps?esc(t.gmaps):('https://www.google.com/maps/dir/?api=1&destination='+t.place.lat+','+t.place.lng))+'">📍 '+UR.openMap+(t.place&&t.place.label?' — '+esc(t.place.label):'')+'</a></div>':'')+
-    (t.photos.length?'<p class="muted" style="margin-top:8px">'+UR.placePhoto+':</p><div class="thumbs">'+t.photos.map(p=>'<img src="'+p+'" onclick="A.viewPhoto(this.src)">').join('')+'</div>':'');
+    (t.photos.length?'<p class="muted" style="margin-top:8px">'+UR.placePhoto+':</p><div class="thumbs">'+t.photos.map(imgTag).join('')+'</div>':'');
   if(t.status==='new') html+='<div class="btnrow"><button class="btn big" onclick="A.accept(\''+t.id+'\')">'+UR.accept+'</button></div>';
   else if(t.status==='accepted') html+='<div class="btnrow"><button class="btn big amber" onclick="A.askProof(\''+t.id+'\')">'+UR.donePhoto+'</button>'+
     '<input type="file" id="proof_'+t.id+'" accept="image/*" capture="environment" style="display:none" onchange="A.sendProof(\''+t.id+'\',this)"></div>';
-  else if(t.proof) html+='<p class="muted" style="margin-top:8px">'+UR.proof+' ✓</p><div class="thumbs"><img src="'+t.proof+'" onclick="A.viewPhoto(this.src)"></div>';
+  else if(t.proof) html+='<p class="muted" style="margin-top:8px">'+UR.proof+' ✓</p><div class="thumbs">'+imgTag(t.proof)+'</div>';
   html+='</div>';
   return html;
 }
 function vWorkerLoc(){
   const ar=S.workerLang==='ar';
+  const {start,end}=trackWindow();
   let html=wTop();
   html+='<div class="wrap">';
   html+='<div class="togglebar"><div><b>'+(ar?'مشاركة الموقع':UR.locShare)+'</b><br>'+
@@ -532,26 +559,51 @@ function vWorkerLoc(){
   const a=S.tracks[S.session.workerId]||[];
   html+='<div class="card"><h3>'+(ar?'نقاط مسجلة':'محفوظ شدہ نقاط')+': '+a.length+'</h3>'+
     (a.length?'<p class="muted">'+(ar?'آخر نقطة':'آخری نکتہ')+': '+a[a.length-1].lat+', '+a[a.length-1].lng+' — '+ago(a[a.length-1].t)+'</p>':'<p class="muted">—</p>')+'</div>';
-  html+='<div class="notice">'+(ar?'ملاحظة: يعمل التتبع ما دام التطبيق مفتوحاً على جهازك.':'نوٹ: ایپ کھلی ہونے تک لوکیشن بھیجی جاتی ہے۔')+'</div>';
+  html+='<div class="notice">'+(ar?
+    'خصوصيتك: تُشارك موقعك فقط خلال ساعات العمل ('+start+' – '+end+') وطالما التطبيق مفتوح. تُحذف النقاط الأقدم من 24 ساعة تلقائياً ولا يحتفظ بها التطبيق.':
+    'آپ کی رازداری: لوکیشن صرف کام کے اوقات ('+start+' – '+end+') میں اور ایپ کھلی ہونے تک بھیجی جاتی ہے۔ 24 گھنٹے سے پرانے نقاط خودکار طور پر حذف ہو جاتے ہیں۔')+'</div>';
   html+='</div>'+bottomnav(WNAV.map(n=>({...n,label:ar?(n.key==='tasks'?'مهامي':'الموقع'):n.label})),'loc');
   return html;
 }
 
 /* ---------- actions ---------- */
 const A={
-  logout(){ S.session={role:null,adminId:null,workerId:null}; stopTracking(); save(); location.hash='#/'; },
-  pickAdmin(id){
-    const row=$('#pinrow_'+id); if(!row) return;
+  async logout(){
+    stopTracking();
+    S.session={role:null,adminId:null,workerId:null}; saveSession();
+    try{ await sb.auth.signOut(); }catch(e){}
+    try{ await refresh(); }catch(e){}
+    location.hash='#/';
+  },
+  pickWorker(id){
+    const row=$('#wrow_'+id); if(!row) return;
     row.style.display = row.style.display==='none' ? 'block' : 'none';
-    const inp=$('#pin_'+id); if(row.style.display==='block'&&inp) inp.focus();
+    const inp=$('#wcode_'+id); if(row.style.display==='block'&&inp) inp.focus();
   },
-  tryPin(id){
-    const a=S.admins.find(x=>x.id===id); if(!a) return;
-    const inp=$('#pin_'+id); const pin=inp?inp.value.trim():'';
-    if(pin===a.pin){ S.session={role:'admin',adminId:id,workerId:null}; save(); location.hash='#/admin'; }
-    else toast('رقم سري غير صحيح');
+  async tryAdminLogin(){
+    const email=$('#a_email').value.trim(), pass=$('#a_pass').value;
+    if(!email||!pass) return toast('أدخل البريد وكلمة المرور');
+    const btn=$('#a_loginbtn'); if(btn){ btn.disabled=true; btn.textContent='جارٍ الدخول…'; }
+    try{
+      const d=await q(sb.auth.signInWithPassword({email, password:pass}));
+      const rows=await q(sb.from('admins').select('*').eq('auth_id', d.user.id));
+      if(!rows||!rows.length){ await sb.auth.signOut(); toast('هذا الحساب ليس حساب مدير'); }
+      else{
+        S.session={role:'admin',adminId:rows[0].id,workerId:null}; saveSession();
+        await refresh(); location.hash='#/admin'; return;
+      }
+    }catch(e){ toast('بيانات الدخول غير صحيحة'); }
+    if(btn){ btn.disabled=false; btn.textContent='دخول'; }
   },
-  pickWorker(id){ S.session={role:'worker',adminId:null,workerId:id}; save(); location.hash='#/worker'; },
+  async tryWorkerCode(id){
+    const inp=$('#wcode_'+id); const code=inp?inp.value.trim():'';
+    if(!code) return;
+    try{
+      await q(sb.auth.signInWithPassword({email:'w-'+id+'@saed.app', password:'saed-'+id+'-'+code}));
+      S.session={role:'worker',adminId:null,workerId:id}; saveSession();
+      await refresh(); location.hash='#/worker';
+    }catch(e){ toast(UR.wrongCode+' — الرمز غير صحيح'); }
+  },
   toggleWLang(){ S.workerLang=S.workerLang==='ur'?'ar':'ur'; save(); render(); },
   viewPhoto(src){ viewPhoto(src); },
   useMyLoc(){
@@ -576,8 +628,8 @@ const A={
     }
   },
   async addPhotos(input){
-    for(const f of input.files){ try{ pendingPhotos.push(await fileToThumb(f)); }catch(e){} }
-    const bar=$('#photobar'); if(bar) bar.innerHTML=pendingPhotos.map(p=>'<img src="'+p+'">').join('');
+    for(const f of input.files){ try{ pendingPhotos.push(await fileToPhoto(f)); }catch(e){} }
+    const bar=$('#photobar'); if(bar) bar.innerHTML=pendingPhotos.map(p=>'<img src="'+p.preview+'">').join('');
     input.value='';
   },
   async sendTask(){
@@ -589,21 +641,32 @@ const A={
     const label=$('#f_placelabel').value.trim();
     const t={id:uid(),workerId:$('#f_worker').value,title_ar:title,title_ur:tur,notes_ar:notes,notes_ur:nur,
       time:$('#f_time').value?new Date($('#f_time').value).toISOString():new Date().toISOString(),
-      place:pickPoint?{...pickPoint,label}:null,gmaps:pickedGmaps||null,photos:[...pendingPhotos],status:'new',proof:null,
+      place:pickPoint?{...pickPoint,label}:null,gmaps:pickedGmaps||null,photos:[],status:'new',proof:null,
       createdAt:new Date().toISOString(),doneAt:null};
-    S.tasks.push(t); pendingPhotos=[]; pickPoint=null; pickMarker=null; pickedGmaps=null; save();
+    for(const ph of pendingPhotos){
+      try{ t.photos.push(await uploadPhoto(t.id, uid()+'.jpg', ph.blob)); }
+      catch(e){ t.photos.push(ph.preview); }
+    }
+    pendingPhotos=[]; pickPoint=null; pickMarker=null; pickedGmaps=null;
+    S.tasks.push(t); save();
     push(()=>upsertRow('tasks',toTaskRow(t)));
     toast(tur?'أُرسلت المهمة مترجمة ✓':'أُرسلت بالعربية (تعذرت الترجمة الآن)');
     location.hash='#/admin/task/'+t.id;
   },
   delTask(id){ if(!confirm('حذف هذه المهمة؟')) return; S.tasks=S.tasks.filter(t=>t.id!==id); save(); push(()=>delRow('tasks','id',id)); location.hash='#/admin/tasks'; },
-  accept(id){ const t=S.tasks.find(x=>x.id===id); if(t){ t.status='accepted'; save(); push(()=>upsertRow('tasks',toTaskRow(t))); render(); toast(UR.accepted+' ✓'); } },
+  accept(id){ const t=S.tasks.find(x=>x.id===id); if(t){ t.status='accepted'; save(); push(()=>updateRow('tasks',id,{status:'accepted'})); render(); toast(UR.accepted+' ✓'); } },
   askProof(id){ const inp=$('#proof_'+id); if(inp) inp.click(); },
   async sendProof(id,input){
     if(!input.files||!input.files[0]) return;
     const t=S.tasks.find(x=>x.id===id); if(!t) return;
-    try{ t.proof=await fileToThumb(input.files[0]); t.status='done'; t.doneAt=new Date().toISOString(); save(); push(()=>upsertRow('tasks',toTaskRow(t))); render(); toast(UR.sent+' ✓'); }
-    catch(e){ toast('تعذر حفظ الصورة'); }
+    try{
+      const ph=await fileToPhoto(input.files[0]);
+      let proof=ph.preview;
+      try{ proof=await uploadPhoto(t.id,'proof.jpg',ph.blob); }catch(e){}
+      t.proof=proof; t.status='done'; t.doneAt=new Date().toISOString(); save();
+      push(()=>updateRow('tasks',t.id,{status:'done',done_at:t.doneAt,proof:proof}));
+      render(); toast(UR.sent+' ✓');
+    }catch(e){ toast('تعذر حفظ الصورة'); }
   },
   clearTrack(wid){ if(!confirm('مسح سجل النقاط؟')) return; S.tracks[wid]=[]; save(); push(()=>upsertRow('tracks',{worker_id:wid,points:[],updated_at:new Date().toISOString()})); render(); },
   moneyWorker(v){ S._moneyWorker=v; render(); },
@@ -626,61 +689,83 @@ const A={
     save(); push(()=>upsertRow('accounting',toMoneyRow(row))); render(); toast('صُرف الراتب '+money(w.salary)+' ✓');
   },
   delMoney(id){ if(!confirm('حذف القيد؟')) return; S.accounting=S.accounting.filter(m=>m.id!==id); save(); push(()=>delRow('accounting','id',id)); render(); },
-  addAdmin(){
-    const name=$('#na_name').value.trim(), pin=$('#na_pin').value.trim();
-    if(!name||pin.length<4) return toast('أدخل الاسم ورقماً سرياً من 4 خانات');
-    const row={id:uid(),name,role:$('#na_role').value.trim()||'مدير',pin};
-    S.admins.push(row); save(); push(()=>upsertRow('admins',row)); render(); toast('أُضيف المدير ✓');
+  async addAdmin(){
+    const name=$('#na_name').value.trim(), email=$('#na_email').value.trim(), pass=$('#na_pass').value;
+    if(!name||!email||pass.length<6) return toast('أدخل الاسم والبريد وكلمة مرور من 6 أحرف على الأقل');
+    try{
+      const sb2=supabase.createClient(SUPA_URL,SUPA_KEY,{auth:{persistSession:false}});
+      const d=await q(sb2.auth.signUp({email, password:pass}));
+      if(!d.user) throw new Error('no user');
+      const row={id:uid(),name,role:$('#na_role').value.trim()||'مدير',auth_id:d.user.id};
+      try{ await sb2.auth.signOut(); }catch(e){}
+      await q(sb.from('admins').insert(row));
+      S.admins.push(row); saveLocal(); render(); toast('أُضيف المدير ✓ يدخل ببريده وكلمة مروره');
+    }catch(e){ toast('تعذر إضافة المدير — ربما البريد مستخدم مسبقاً'); }
   },
-  delAdmin(id){ if(!confirm('حذف هذا المدير؟')) return; S.admins=S.admins.filter(a=>a.id!==id); save(); push(()=>delRow('admins','id',id)); render(); },
-  changePin(id){ const a=S.admins.find(x=>x.id===id); const p=prompt('الرقم السري الجديد لـ '+a.name+':');
-    if(p&&p.trim().length>=4){ a.pin=p.trim(); save(); push(()=>upsertRow('admins',a)); toast('تغيّر الرقم ✓'); } },
-  addWorker(){
+  delAdmin(id){ if(!confirm('حذف هذا المدير؟ (يبقى حساب دخوله محفوظاً لدى الخادم ويُحذف يدوياً من لوحة Supabase)')) return;
+    S.admins=S.admins.filter(a=>a.id!==id); save(); push(()=>delRow('admins','id',id)); render(); },
+  async changeMyPass(){
+    const p=prompt('كلمة المرور الجديدة (6 أحرف على الأقل):');
+    if(!p||p.trim().length<6) return toast('كلمة المرور قصيرة');
+    try{ await q(sb.auth.updateUser({password:p.trim()})); toast('تغيّرت كلمة المرور ✓'); }
+    catch(e){ toast('تعذر تغيير كلمة المرور'); }
+  },
+  async addWorker(){
     const name=$('#nw_name').value.trim(); if(!name) return toast('أدخل اسم العامل');
-    const row={id:uid(),name,job:$('#nw_job').value.trim()||'عامل',phone:'',salary:Number($('#nw_salary').value)||0,lang:'ur'};
-    S.workers.push(row);
-    save(); push(()=>upsertRow('workers',row)); render(); toast('أُضيف العامل ✓');
+    const id=uid();
+    const code=String(Math.floor(100000+Math.random()*900000));
+    try{
+      const sb2=supabase.createClient(SUPA_URL,SUPA_KEY,{auth:{persistSession:false}});
+      const d=await q(sb2.auth.signUp({email:'w-'+id+'@saed.app', password:'saed-'+id+'-'+code}));
+      if(!d.user) throw new Error('no user');
+      const row={id,name,job:$('#nw_job').value.trim()||'عامل',phone:'',salary:Number($('#nw_salary').value)||0,lang:'ur',auth_id:d.user.id};
+      try{ await sb2.auth.signOut(); }catch(e){}
+      await q(sb.from('workers').insert(row));
+      S.workers.push(row); S._newWorker={name,code}; saveLocal(); render(); toast('أُضيف العامل ✓');
+    }catch(e){ toast('تعذر إضافة العامل'); }
   },
   delWorker(id){ if(!confirm('حذف العامل وكل مهامه؟')) return;
     S.workers=S.workers.filter(w=>w.id!==id); S.tasks=S.tasks.filter(t=>t.workerId!==id);
     S.accounting=S.accounting.filter(m=>m.workerId!==id); delete S.tracks[id]; save();
     push(async()=>{ await delRow('workers','id',id); await delRow('tasks','worker_id',id); await delRow('accounting','worker_id',id); await delRow('tracks','worker_id',id); });
     render(); },
-  toggleTrack(on){ if(on){ setTracking(true); setTimeout(render,700); } else { stopTracking(); render(); } },
-  resetAll(){ if(!confirm('سيتم مسح كل شيء والعودة للبيانات التجريبية. متابعة؟')) return;
-    stopTracking(); localStorage.removeItem(LS_KEY); localStorage.removeItem(LS_KEY+'_trackon');
-    (async()=>{ try{
-      await api('tasks?id=neq.__none__',{method:'DELETE'});
-      await api('accounting?id=neq.__none__',{method:'DELETE'});
-      await api('tracks?worker_id=neq.__none__',{method:'DELETE'});
-      await api('workers?id=neq.__none__',{method:'DELETE'});
-      await api('admins?id=neq.__none__',{method:'DELETE'});
-      S=seed(); await seedRemote(S); save(); location.hash='#/'; location.reload();
-    }catch(e){ toast('تعذرت إعادة التعيين من الخادم'); } })(); }
+  async saveHours(){
+    const s=$('#h_start').value||'06:00', e=$('#h_end').value||'22:00';
+    S.settings={...(S.settings||{}),track_start:s,track_end:e}; saveLocal();
+    try{ await q(sb.from('settings').upsert({id:1,track_start:s,track_end:e})); toast('حُفظت ساعات العمل ✓'); }
+    catch(err){ toast('تعذر الحفظ في الخادم'); }
+    render();
+  },
+  toggleTrack(on){ if(on){ setTracking(true); setTimeout(render,700); } else { stopTracking(); render(); } }
 };
 window.A=A;
 window.addEventListener('hashchange',render);
 
 async function boot(){
-  try{ S=await loadAll(); ONLINE=true; }
-  catch(e){ ONLINE=false; try{ S=JSON.parse(localStorage.getItem(LS_KEY)); }catch(e2){} if(!S) S=seed(); }
-  try{ const ses=JSON.parse(sessionStorage.getItem(LS_SES)||'null'); if(ses&&ses.role) S.session=ses; }catch(e){}
+  let ses=null; try{ ses=JSON.parse(sessionStorage.getItem(LS_SES)||'null'); }catch(e){}
+  if(ses&&ses.role){
+    try{ const d=await sb.auth.getSession(); if(!d||!d.data||!d.data.session) ses=null; }catch(e){ ses=null; }
+  }
+  S={tcache:{},session:ses||{role:null,adminId:null,workerId:null},workerLang:'ur',settings:DEF_HOURS,workersPub:[]};
+  try{ const old=JSON.parse(localStorage.getItem(LS_KEY)); if(old){ if(old.tcache) S.tcache=old.tcache; if(old.workerLang) S.workerLang=old.workerLang; } }catch(e){}
+  try{ S=await loadAll(); ONLINE=true; }catch(e){ ONLINE=false; }
   saveLocal(); render();
-  if(!ONLINE) toast('وضع غير متصل — البيانات من الذاكرة المحلية');
+  if(!ONLINE) toast('تعذر الاتصال بالخادم — أعد المحاولة');
 }
 let _pollBusy=false;
 setInterval(async()=>{
   if(!S||_pollBusy||document.hidden) return;
   const h=location.hash||'';
   if(h.includes('tasks/new')) return;
+  if(S.session.role==='worker' && trackingOn() && !inWorkHours()){ stopTracking(); render(); }
   _pollBusy=true;
   try{
     const fresh=await loadAll();
     const wid=S.session&&S.session.workerId;
-    if(wid&&trackingOn()){ const lt=S.tracks[wid]||[]; if(lt.length>((fresh.tracks[wid]||[]).length)) fresh.tracks[wid]=lt; }
-    const a=JSON.stringify({admins:fresh.admins,workers:fresh.workers,tasks:fresh.tasks,accounting:fresh.accounting,tracks:fresh.tracks});
-    const b=JSON.stringify({admins:S.admins,workers:S.workers,tasks:S.tasks,accounting:S.accounting,tracks:S.tracks});
-    if(a!==b){ fresh.session=S.session; fresh.workerLang=S.workerLang; fresh.tcache=S.tcache; S=fresh; saveLocal();
+    if(wid&&trackingOn()){ const lt=pruneTracks(wid); if(lt.length>((fresh.tracks[wid]||[]).length)) fresh.tracks[wid]=lt; }
+    const a=JSON.stringify({admins:fresh.admins,workers:fresh.workers,tasks:fresh.tasks,accounting:fresh.accounting,tracks:fresh.tracks,settings:fresh.settings,workersPub:fresh.workersPub});
+    const b=JSON.stringify({admins:S.admins,workers:S.workers,tasks:S.tasks,accounting:S.accounting,tracks:S.tracks,settings:S.settings,workersPub:S.workersPub});
+    if(a!==b){ fresh.session=S.session; fresh.workerLang=S.workerLang; fresh.tcache=S.tcache; fresh._moneyWorker=S._moneyWorker; S=fresh; saveLocal();
       const dirty=[...document.querySelectorAll('input,textarea')].some(el=>el.type!=='file'&&el.type!=='checkbox'&&el.value&&el.offsetParent);
       if(!dirty) render(); }
     ONLINE=true;
