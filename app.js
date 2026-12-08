@@ -262,7 +262,7 @@ let _bgId=null;
 function recordPoint(lat,lng,acc){
   const wid=S&&S.session&&S.session.workerId; if(!wid) return;
   const arr=S.tracks[wid]=S.tracks[wid]||[];
-  const p={t:Date.now(),lat:+(+lat).toFixed(6),lng:+(+lng).toFixed(6)}; if(acc!=null) p.acc=Math.round(acc);
+  const p={t:Date.now(),lat:+(+lat).toFixed(6),lng:+(+lng).toFixed(6)}; if(acc!=null) p.acc=Math.round(acc); if(document.hidden) p.bg=1;
   const last=arr[arr.length-1];
   if(!last || dist(last,p)>25 || p.t-last.t>45e3){ arr.push(p); if(arr.length>800) arr.splice(0,arr.length-800); saveLocal(); trackSync(wid); }
   localStorage.setItem(LS_KEY+'_trackon','1'); if(_gapMin){ _gapMin=0; render(); }
@@ -273,7 +273,7 @@ function startNative(){
   nativeBG().addWatcher({
     backgroundTitle:'ساعد — مشاركة الموقع / لوکیشن شیئرنگ',
     backgroundMessage:'التطبيق يرسل موقعك أثناء الدوام / کام کے اوقات میں لوکیشن جا رہی ہے',
-    requestPermissions:true, stale:false, distanceFilter:20
+    requestPermissions:true, stale:false, distanceFilter:0
   },(loc,err)=>{
     if(err){
       if(err.code==='NOT_AUTHORIZED'){ toast(TL('اسمح للتطبيق بالموقع «طوال الوقت» من الإعدادات','سیٹنگز میں لوکیشن «ہر وقت» کی اجازت دیں')); try{ nativeBG().openSettings(); }catch(e){} }
