@@ -134,16 +134,57 @@ function toast(msg){ const t=document.createElement('div'); t.textContent=msg;
   document.body.appendChild(t); setTimeout(()=>t.remove(),2600); }
 
 /* ---------- translation (free Google endpoint, ar -> ur) ---------- */
+function _tmo(ms){ const c=new AbortController(); setTimeout(()=>c.abort(),ms); return c.signal; }
+async function _trGoogle(q){
+  const r=await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=ar&tl=ur&dt=t&q='+encodeURIComponent(q),{signal:_tmo(9000)});
+  if(!r.ok) throw new Error('g'+r.status);
+  const j=await r.json(); return (j[0]||[]).map(seg=>seg[0]).join('');
+}
+async function _trMyMemory(q){
+  const r=await fetch('https://api.mymemory.translated.net/get?langpair=ar|ur&q='+encodeURIComponent(q),{signal:_tmo(9000)});
+  if(!r.ok) throw new Error('m'+r.status);
+  const j=await r.json(); const o=j&&j.responseData&&j.responseData.translatedText;
+  if(!o||/MYMEMORY|QUERY LENGTH|INVALID/i.test(o)) throw new Error('mm'); return o;
+}
+async function _trLingva(q){
+  const r=await fetch('https://lingva.ml/api/v1/ar/ur/'+encodeURIComponent(q),{signal:_tmo(9000)});
+  if(!r.ok) throw new Error('l'+r.status);
+  const j=await r.json(); if(!j.translation) throw new Error('l'); return j.translation;
+}
 async function translateArUr(text){
   text=(text||'').trim(); if(!text) return '';
+  S.tcache=S.tcache||{};
   if(S.tcache[text]) return S.tcache[text];
-  try{
-    const r = await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=ar&tl=ur&dt=t&q='+encodeURIComponent(text));
-    const j = await r.json();
-    const out = (j[0]||[]).map(seg=>seg[0]).join('');
-    S.tcache[text]=out; save(); return out;
-  }catch(e){ return ''; }
+  const parts=text.length>400? (text.match(/[^.!؟?\n]+[.!؟?\n]*/g)||[text]) : [text];
+  const outs=[];
+  for(const p of parts){
+    const q=p.trim(); if(!q) continue;
+    let o='';
+    for(const fn of [_trGoogle,_trMyMemory,_trGoogle,_trLingva]){
+      try{ o=(await fn(q)||'').trim(); if(o&&o!==q) break; o=''; }catch(e){ o=''; }
+    }
+    if(!o) return '';
+    outs.push(o);
+  }
+  const out=outs.join(' ');
+  S.tcache[text]=out; save(); return out;
 }
+/* translate any task whose Urdu text is missing (failed at send time); managers also save it to the server */
+let _trBusy=false;
+async function ensureTr(){
+  if(_trBusy||!S||!S.session||!navigator.onLine) return; _trBusy=true;
+  try{
+    let changed=false;
+    for(const t of S.tasks){
+      const patch={};
+      if(!t.title_ur&&t.title_ar){ const o=await translateArUr(t.title_ar); if(o){ t.title_ur=o; patch.title_ur=o; } }
+      if(!t.notes_ur&&t.notes_ar){ const o=await translateArUr(t.notes_ar); if(o){ t.notes_ur=o; patch.notes_ur=o; } }
+      if(Object.keys(patch).length){ changed=true; if(S.session.role==='admin') push(()=>updateRow('tasks',t.id,patch)); }
+    }
+    if(changed){ saveLocal(); if(!S.locked&&!document.hidden) render(); }
+  }catch(e){} finally{ _trBusy=false; }
+}
+setInterval(()=>{ if(S&&S.session&&S.tasks&&S.tasks.some(t=>(!t.title_ur&&t.title_ar)||(!t.notes_ur&&t.notes_ar))) ensureTr(); },15000);
 
 /* ---------- photos: compress + Supabase Storage (private bucket, signed links) ---------- */
 function fileToPhoto(file){ return new Promise((res,rej)=>{

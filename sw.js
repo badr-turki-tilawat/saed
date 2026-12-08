@@ -1,4 +1,4 @@
-const CACHE = 'saed-v21';
+const CACHE = 'saed-v22';
 const SHELL = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest', './icon.svg'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -9,7 +9,7 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET') return;
-  if (url.hostname.includes('supabase.co') || url.hostname.includes('translate.googleapis.com') || url.hostname.includes('tile.openstreetmap.org')) return;
+  if (url.hostname.includes('supabase.co') || url.hostname.includes('translate.googleapis.com') || url.hostname.includes('mymemory.translated.net') || url.hostname.includes('lingva.ml') || url.hostname.includes('tile.openstreetmap.org')) return;
   if (url.hostname.includes('unpkg.com') || url.hostname.includes('jsdelivr.net')) {
     e.respondWith(caches.open(CACHE).then(async c => {
       const hit = await c.match(e.request);
