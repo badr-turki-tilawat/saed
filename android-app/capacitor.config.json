@@ -1,0 +1,10 @@
+{
+  "appId": "app.saed.worker",
+  "appName": "ساعد",
+  "webDir": "www",
+  "server": {
+    "url": "https://badr-turki-tilawat.github.io/saed/",
+    "androidScheme": "https",
+    "allowNavigation": ["badr-turki-tilawat.github.io", "*.supabase.co"]
+  }
+}

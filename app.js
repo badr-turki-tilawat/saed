@@ -257,7 +257,38 @@ function pruneTracks(wid){
   const arr=(S.tracks[wid]||[]).filter(p=>p.t>cut);
   S.tracks[wid]=arr; return arr;
 }
+const IS_NATIVE=!!(window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform());
+let _bgId=null;
+function recordPoint(lat,lng,acc){
+  const wid=S&&S.session&&S.session.workerId; if(!wid) return;
+  const arr=S.tracks[wid]=S.tracks[wid]||[];
+  const p={t:Date.now(),lat:+(+lat).toFixed(6),lng:+(+lng).toFixed(6)}; if(acc!=null) p.acc=Math.round(acc);
+  const last=arr[arr.length-1];
+  if(!last || dist(last,p)>25 || p.t-last.t>45e3){ arr.push(p); if(arr.length>800) arr.splice(0,arr.length-800); saveLocal(); trackSync(wid); }
+  localStorage.setItem(LS_KEY+'_trackon','1'); if(_gapMin){ _gapMin=0; render(); }
+}
+function nativeBG(){ const C=window.Capacitor; return C.Plugins&&C.Plugins.BackgroundGeolocation||C.registerPlugin('BackgroundGeolocation'); }
+function startNative(){
+  if(watchId!=null) return; watchId='native';
+  nativeBG().addWatcher({
+    backgroundTitle:'ساعد — مشاركة الموقع / لوکیشن شیئرنگ',
+    backgroundMessage:'التطبيق يرسل موقعك أثناء الدوام / کام کے اوقات میں لوکیشن جا رہی ہے',
+    requestPermissions:true, stale:false, distanceFilter:20
+  },(loc,err)=>{
+    if(err){
+      if(err.code==='NOT_AUTHORIZED'){ toast(TL('اسمح للتطبيق بالموقع «طوال الوقت» من الإعدادات','سیٹنگز میں لوکیشن «ہر وقت» کی اجازت دیں')); try{ nativeBG().openSettings(); }catch(e){} }
+      stopTracking(); render(); return;
+    }
+    if(!loc) return;
+    if(!inWorkHours()){ stopTracking(); toast(TL('توقفت المشاركة — خارج ساعات العمل','شیئرنگ بند — کام کے اوقات ختم')); render(); return; }
+    recordPoint(loc.latitude,loc.longitude,loc.accuracy);
+  }).then(id=>{ _bgId=id; }).catch(e=>{ watchId=null; toast(TL('تعذر بدء التتبع','ٹریکنگ شروع نہیں ہو سکی')); });
+}
 function setTracking(on){
+  if(on && IS_NATIVE){
+    if(!inWorkHours()){ stopTracking(); toast(TL('مشاركة الموقع تعمل فقط خلال ساعات العمل (','لوکیشن صرف کام کے اوقات میں چلتی ہے (')+trackWindow().start+'–'+trackWindow().end+')'); return; }
+    localStorage.setItem(LS_KEY+'_trackon','1'); startNative(); return;
+  }
   if(on && 'geolocation' in navigator){
     if(!inWorkHours()){ stopTracking(); toast(TL('مشاركة الموقع تعمل فقط خلال ساعات العمل (','لوکیشن صرف کام کے اوقات میں چلتی ہے (')+trackWindow().start+'–'+trackWindow().end+')'); return; }
     wlAcquire();
@@ -276,7 +307,7 @@ function setTracking(on){
 let _wl=null, _hiddenAt=0, _gapMin=0;
 function wlAcquire(){ try{ if(!('wakeLock' in navigator)||document.hidden||_wl) return; navigator.wakeLock.request('screen').then(l=>{ _wl=l; l.addEventListener('release',()=>{ if(_wl===l) _wl=null; }); }).catch(()=>{}); }catch(e){} }
 function wlRelease(){ try{ if(_wl){ const l=_wl; _wl=null; l.release(); } }catch(e){} }
-function stopTracking(){ if(watchId!=null){ navigator.geolocation.clearWatch(watchId); watchId=null; } localStorage.setItem(LS_KEY+'_trackon','0'); wlRelease(); _gapMin=0; }
+function stopTracking(){ if(watchId!=null){ if(IS_NATIVE){ if(_bgId!=null){ try{ nativeBG().removeWatcher({id:_bgId}); }catch(e){} _bgId=null; } } else navigator.geolocation.clearWatch(watchId); watchId=null; } localStorage.setItem(LS_KEY+'_trackon','0'); wlRelease(); _gapMin=0; }
 function trackingOn(){ return localStorage.getItem(LS_KEY+'_trackon')==='1' && watchId!=null; }
 const _trackTimer={};
 function trackSync(wid){
@@ -662,7 +693,7 @@ document.addEventListener('visibilitychange',()=>{
   if(document.hidden){ _hiddenAt=Date.now(); return; }
   if(S.session.role==='worker'){
     if(trackingOn()) wlAcquire();
-    if(_hiddenAt&&trackingOn()&&inWorkHours()){ const g=Math.round((Date.now()-_hiddenAt)/60e3); if(g>=2){ _gapMin=g; } }
+    if(!IS_NATIVE&&_hiddenAt&&trackingOn()&&inWorkHours()){ const g=Math.round((Date.now()-_hiddenAt)/60e3); if(g>=2){ _gapMin=g; } }
     _hiddenAt=0;
     if(!S.locked) render();
   }
