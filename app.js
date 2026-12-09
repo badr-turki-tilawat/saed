@@ -264,9 +264,10 @@ function recordPoint(lat,lng,acc){
   const arr=S.tracks[wid]=S.tracks[wid]||[];
   const p={t:Date.now(),lat:+(+lat).toFixed(6),lng:+(+lng).toFixed(6)}; if(acc!=null) p.acc=Math.round(acc); if(document.hidden) p.bg=1;
   const last=arr[arr.length-1];
-  if(!last || dist(last,p)>25 || p.t-last.t>45e3){ arr.push(p); if(arr.length>800) arr.splice(0,arr.length-800); saveLocal(); trackSync(wid); }
+  if(!last || dist(last,p)>25 || p.t-last.t>45e3){ arr.push(p); if(arr.length>800) arr.splice(0,arr.length-800); saveLocal(); if(!IS_NATIVE) trackSync(wid); }
   localStorage.setItem(LS_KEY+'_trackon','1'); if(_gapMin){ _gapMin=0; render(); }
 }
+function nativeSvc(){ const C=window.Capacitor; return C.Plugins&&C.Plugins.SaedNative||C.registerPlugin('SaedNative'); }
 function nativeBG(){ const C=window.Capacitor; return C.Plugins&&C.Plugins.BackgroundGeolocation||C.registerPlugin('BackgroundGeolocation'); }
 function startNative(){
   if(watchId!=null) return; watchId='native';
@@ -282,7 +283,11 @@ function startNative(){
     if(!loc) return;
     if(!inWorkHours()){ stopTracking(); toast(TL('توقفت المشاركة — خارج ساعات العمل','شیئرنگ بند — کام کے اوقات ختم')); render(); return; }
     recordPoint(loc.latitude,loc.longitude,loc.accuracy);
-  }).then(id=>{ _bgId=id; }).catch(e=>{ watchId=null; toast(TL('تعذر بدء التتبع','ٹریکنگ شروع نہیں ہو سکی')); });
+  }).then(id=>{ _bgId=id;
+    try{ const w=(S.workers||[]).find(x=>x.id===S.session.workerId)||{}; const tw=trackWindow();
+      if(!w.track_key){ toast(TL('مفتاح التتبع غير متوفر — سجّل الدخول من جديد','ٹریکنگ کی دستیاب نہیں — دوبارہ لاگ اِن کریں')); }
+      else nativeSvc().start({url:SUPA_URL,anon:SUPA_KEY,worker:S.session.workerId,key:w.track_key,ws:tw.start,we:tw.end}).catch(e=>toast('native: '+(e&&e.message||e)));
+    }catch(e){} }).catch(e=>{ watchId=null; toast(TL('تعذر بدء التتبع','ٹریکنگ شروع نہیں ہو سکی')); });
 }
 function setTracking(on){
   if(on && IS_NATIVE){
@@ -307,7 +312,8 @@ function setTracking(on){
 let _wl=null, _hiddenAt=0, _gapMin=0;
 function wlAcquire(){ try{ if(!('wakeLock' in navigator)||document.hidden||_wl) return; navigator.wakeLock.request('screen').then(l=>{ _wl=l; l.addEventListener('release',()=>{ if(_wl===l) _wl=null; }); }).catch(()=>{}); }catch(e){} }
 function wlRelease(){ try{ if(_wl){ const l=_wl; _wl=null; l.release(); } }catch(e){} }
-function stopTracking(){ if(watchId!=null){ if(IS_NATIVE){ if(_bgId!=null){ try{ nativeBG().removeWatcher({id:_bgId}); }catch(e){} _bgId=null; } } else navigator.geolocation.clearWatch(watchId); watchId=null; } localStorage.setItem(LS_KEY+'_trackon','0'); wlRelease(); _gapMin=0; }
+function stopTracking(){ if(IS_NATIVE){ try{ nativeSvc().stop(); }catch(e){} }
+  if(watchId!=null){ if(IS_NATIVE){ if(_bgId!=null){ try{ nativeBG().removeWatcher({id:_bgId}); }catch(e){} _bgId=null; } } else navigator.geolocation.clearWatch(watchId); watchId=null; } localStorage.setItem(LS_KEY+'_trackon','0'); wlRelease(); _gapMin=0; }
 function trackingOn(){ return localStorage.getItem(LS_KEY+'_trackon')==='1' && watchId!=null; }
 const _trackTimer={};
 function trackSync(wid){
@@ -685,7 +691,7 @@ function wWarn(ar){
   const mins=t=>Math.max(1,Math.round((Date.now()-t)/60e3));
   if(!trackingOn()) msg=ar?'⚠️ مشاركة الموقع متوقفة الآن — المدير لا يرى موقعك. افتح تبويب «الموقع» وفعّلها.':'⚠️ لوکیشن شیئرنگ بند ہے — مینیجر آپ کی جگہ نہیں دیکھ سکتا۔ نیچے «لوکیشن» ٹیب کھول کر اسے آن کریں۔';
   else if(_gapMin>=2) msg=ar?'⚠️ كان التطبيق في الخلفية نحو '+_gapMin+' دقيقة ولم يُرسل موقعك. أبقِ التطبيق مفتوحاً وشاشة الجوال شغّالة.':'⚠️ ایپ تقریباً '+_gapMin+' منٹ پس منظر میں رہی اور لوکیشن نہیں بھیجی گئی۔ ایپ کھلی رکھیں اور فون کی اسکرین آن رکھیں۔';
-  else { const lp=wLastPt(); if(lp&&Date.now()-lp>4*60e3) msg=ar?'⚠️ لا يتحدّث موقعك منذ '+mins(lp)+' دقائق — تأكد أن GPS الجوال شغّال.':'⚠️ '+mins(lp)+' منٹ سے آپ کی لوکیشن اپڈیٹ نہیں ہوئی — فون کا GPS چیک کریں۔'; }
+  else if(!IS_NATIVE){ const lp=wLastPt(); if(lp&&Date.now()-lp>4*60e3) msg=ar?'⚠️ لا يتحدّث موقعك منذ '+mins(lp)+' دقائق — تأكد أن GPS الجوال شغّال.':'⚠️ '+mins(lp)+' منٹ سے آپ کی لوکیشن اپڈیٹ نہیں ہوئی — فون کا GPS چیک کریں۔'; }
   return msg?'<div class="notice" dir="'+(ar?'rtl':'rtl')+'" style="background:#fdecea;border:1px solid #e8a39b;color:#8a1f11;font-weight:600;line-height:2">'+msg+'</div>':'';
 }
 document.addEventListener('visibilitychange',()=>{
