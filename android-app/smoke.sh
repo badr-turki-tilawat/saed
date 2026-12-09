@@ -22,7 +22,6 @@ adb shell run-as app.saed.worker mkdir -p shared_prefs
 adb shell "run-as app.saed.worker sh -c 'cat /data/local/tmp/saed.xml > shared_prefs/saed.xml'"
 adb shell am start -n app.saed.worker/.MainActivity
 sleep 10
-adb shell am start-foreground-service -n app.saed.worker/.SaedService
 sleep 3
 adb shell input keyevent 3
 adb emu geo fix 43.61 25.92
